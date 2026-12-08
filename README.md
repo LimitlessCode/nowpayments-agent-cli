@@ -3,23 +3,21 @@
 [![CI](https://github.com/LimitlessCode/nowpayments-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/LimitlessCode/nowpayments-rust/actions/workflows/ci.yml)
 
 ```text
-             -==========-
-          ================
-       ====================
-      ===  ============  ===
-    ====    ========    ====
-    ====      ====      ====
-    ====   :        :   ====
-               :::    :::
-               ::::::::::
-       ::::::::::::::::::::
-          ::::::::::::::::
-               ::::::::::
+           -==========-
+        ================
+     ====================
+   ===  ============  ===
+  ====    ========    ====
+  ====      ====      ====
+  ====   :        :   ====
+            :::    :::
+            ::::::::::
+     ::::::::::::::::::::
+        ::::::::::::::::
+            ::::::::::
 
-┏┓╻┏━┓╻ ╻┏━┓┏━┓╻ ╻┏┳┓┏━╸┏┓╻╺┳╸┏━┓
-┃┗┫┃ ┃┃╻┃┣━┛┣━┫┗┳┛┃┃┃┣╸ ┃┗┫ ┃ ┗━┓
-╹ ╹┗━┛┗┻┛╹  ╹ ╹ ╹ ╹ ╹┗━╸╹ ╹ ╹ ┗━┛
-  rust client & CLI for agents
+   N O W P A Y M E N T S
+rust client & CLI for agents
 ```
 
 Async Rust client for the [NOWPayments](https://nowpayments.io) API, built for
