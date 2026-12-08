@@ -224,3 +224,8 @@ theirs — float formatting included.
 ## License
 
 MIT.
+
+The banner uses the Monero mark from the Monero press kit and coin icons from
+[spothq/cryptocurrency-icons](https://github.com/spothq/cryptocurrency-icons) (MIT);
+all marks belong to their owners and are used only to show which assets NOWPayments
+accepts.
