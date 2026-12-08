@@ -2,23 +2,10 @@
 
 [![CI](https://github.com/LimitlessCode/nowpayments-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/LimitlessCode/nowpayments-rust/actions/workflows/ci.yml)
 
-```text
-           -==========-
-        ================
-     ====================
-   ===  ============  ===
-  ====    ========    ====
-  ====      ====      ====
-  ====   :        :   ====
-            :::    :::
-            ::::::::::
-     ::::::::::::::::::::
-        ::::::::::::::::
-            ::::::::::
-
-   N O W P A Y M E N T S
-rust client & CLI for agents
-```
+<p align="center">
+  <img src="assets/banner.png" width="760"
+       alt="nowpayments — a Rust client and CLI for the NOWPayments crypto payment API, built for agents">
+</p>
 
 Async Rust client for the [NOWPayments](https://nowpayments.io) API, built for
 agent-driven payments: list currencies, price a payment, create it, poll until it settles,
