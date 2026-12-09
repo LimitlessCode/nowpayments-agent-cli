@@ -43,10 +43,13 @@
 //! are a real enum, unknown ones are preserved, and [`Payment::next_action`] tells an
 //! agent what to do next without guessing.
 
+pub mod address;
 pub mod agent;
 pub mod client;
 pub mod error;
 pub mod ipn;
+pub mod money;
+pub mod policy;
 pub mod types;
 
 pub use client::{Client, ClientBuilder, WaitOptions, PRODUCTION_BASE_URL, SANDBOX_BASE_URL};

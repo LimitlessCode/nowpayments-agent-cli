@@ -12,7 +12,7 @@ use tokio::time::sleep;
 use crate::error::{Error, Result};
 use crate::types::{
     ApiStatus, CreatePayment, Currencies, Estimate, EstimateRequest, FullCurrencies, MerchantCoins,
-    MinAmount, MinAmountRequest, Payment,
+    MinAmount, MinAmountRequest, Payment, ValidateAddressRequest, ValidatedAddress,
 };
 
 /// Production base URL, including the version segment.
@@ -186,6 +186,47 @@ impl Client {
                 crate::SIGNUP_URL
             ))),
         }
+    }
+
+    /// Check that an address can receive a currency, before any money is committed.
+    ///
+    /// `POST /v1/payout/validate-address` needs only an API key — not the JWT that payouts require —
+    /// so this is the preflight to run when an address arrives from a message or a tool result. A
+    /// valid address answers `200` with the plain text `OK`; an invalid one is an [`Error::Api`]
+    /// carrying the API's explanation.
+    ///
+    /// What it proves is narrow: the string is well formed for that currency's chain. A
+    /// syntactically valid address belonging to nobody still comes back `OK` (measured: a
+    /// one-bit-set address validates), so this catches typos and wrong-chain pastes, not a wrong
+    /// payee. Owner verification is the allowlist's job.
+    pub async fn validate_payout_address(
+        &self,
+        request: &ValidateAddressRequest,
+    ) -> Result<ValidatedAddress> {
+        request.validate()?;
+
+        let http_request = self
+            .http
+            .post(self.url("/payout/validate-address"))
+            .json(request);
+        let response = self.with_auth(http_request)?.send().await?;
+
+        let status = response.status();
+        let body = response.bytes().await?;
+        if !status.is_success() {
+            return Err(api_error(status, &body));
+        }
+
+        let text = String::from_utf8_lossy(&body).trim().to_string();
+        Ok(ValidatedAddress {
+            address: request.address.trim().to_string(),
+            currency: request.currency.clone(),
+            message: if text.is_empty() {
+                "OK".to_string()
+            } else {
+                text
+            },
+        })
     }
 
     async fn get_json<T: DeserializeOwned>(

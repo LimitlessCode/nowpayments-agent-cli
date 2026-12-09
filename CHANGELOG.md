@@ -4,6 +4,44 @@ All notable changes to `nowpayments-agent-cli` are recorded here. The format fol
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the crate uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`address::PayoutAddress`** — parses and classifies a payout destination before it is used as
+  one. Rejects the zero address, embedded whitespace and invisible formatting characters, truncated
+  EVM addresses and malformed base58, and produces a normalised form (lowercase for EVM, so a
+  checksum-cased address and a lowercase one compare equal on an allowlist). Strips `ethereum:`,
+  `eip155:`, `base:` and `solana:` prefixes.
+- **`money::MicroUsd` / `money::Atomic`** — integer money. `MicroUsd` parses `"4.27"` to `4_270_000`
+  and refuses anything that cannot be represented exactly (more than six decimals, signs,
+  exponents, separators); `Atomic` parses token amounts at a given number of decimals. Neither uses
+  `f64`, which stays inside the API wire types.
+- **`policy::SpendPolicy`** — the caps that stand between a prompt and a payment: per-payment cap,
+  daily cap, per-address daily cap, new-address cap, allowlist, and `deny_unlisted`. Loaded once
+  from JSON with `deny_unknown_fields`, so a typo in a cap name is an error rather than a silently
+  dropped limit. Refuses an incoherent policy at load (a per-payment cap above the daily cap, a
+  zero daily cap, an allowlist entry from the wrong address family). Verdicts are `Allow`,
+  `NeedsApproval` or `Deny`, each with the reason.
+- **`Client::validate_payout_address`** — `POST /v1/payout/validate-address`, the one payout
+  preflight that needs an API key and not a JWT. The endpoint answers `200` with the plain text
+  `OK`, which the client handles instead of assuming JSON.
+- **`nowpay address validate <address> --currency <ticker>`** — runs the local parse first (a typo
+  never costs a round trip), then asks the API. JSON out, including the detected family and the
+  normalised form.
+- **`nowpay policy check --policy <file> --to <address> --amount <usd>`** — dry-runs a spend against
+  a policy and prints the verdict. Sends nothing, needs no API key.
+- **`examples/policy.example.json`** — a working policy file to copy.
+
+### Notes from measuring these endpoints against the live API
+
+- A well-formed EVM address that belongs to nobody still validates: `0x000…0001` returns `OK`. The
+  endpoint checks format for the chain, not ownership, so it catches a truncated paste or a
+  wrong-chain paste (`Invalid payout address: USDCSOL 0x8335…`) but not a wrong payee. That is what
+  the allowlist is for.
+- Sending the `ethereum:0x…` prefixed form straight to the API fails with `400 Invalid payout
+  address`; the prefix must be stripped first, which `PayoutAddress` does.
+
 ## [0.1.1] - 2026-12-09
 
 ### Fixed

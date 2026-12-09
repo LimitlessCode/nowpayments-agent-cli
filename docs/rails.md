@@ -64,6 +64,35 @@ transfer cannot satisfy a 402 (no signature over the challenge).
 - Rail C (paying a *human* by having them pay us — invoices) and any Solana rail are out of scope
   until the Base rail is measured end to end.
 
+## Implementation status
+
+Landed on `feat/address-payments` (library + CLI, no signing yet):
+
+| Piece | State |
+| --- | --- |
+| `src/money.rs` — `MicroUsd`, `Atomic` | done, tested |
+| `src/address.rs` — `PayoutAddress`, classification, normalisation | done, tested |
+| `src/policy.rs` — `SpendPolicy`, `Verdict` | done, tested |
+| `Client::validate_payout_address`, `nowpay address validate` | done, tested against the live API |
+| `nowpay policy check` — dry-run a spend | done, tested |
+| `src/ledger.rs` — append-only ledger, unique nonce | **not yet** — next branch |
+| Rail A signing (EIP-3009 `transferWithAuthorization`) | **not yet** — needs `k256` + `sha3` |
+| Rail B signing (ERC-20 `transfer`) + gas guard | **not yet** — needs an RPC client |
+| Human approval flow for `NeedsApproval` | **not yet** — the verdict exists, nothing collects a yes |
+
+The two rails share everything above the signer, which is the point: the spend decision is
+testable today, before any key exists on the host.
+
+Two measurements from building this that change how the rails are described:
+
+- The API's address check is **format-only**. `0x0000000000000000000000000000000000000001`
+  validates as a `usdcbase` payout address. So `validate_payout_address` catches typos and
+  wrong-chain pastes, and it never substitutes for the allowlist: an attacker's address is
+  well formed.
+- A pasted address often arrives with its chain prefix (`ethereum:0x…`, as an x402 `payTo` or a
+  wallet UI shows it). That prefixed string is rejected by the API, so normalisation is not
+  cosmetic — the raw form cannot be sent.
+
 ## Rejected alternatives
 
 - **One command that picks the rail automatically.** It makes the 402 handler the arbiter of a

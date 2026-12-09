@@ -1,0 +1,10 @@
+{
+  "network": "eip155:8453",
+  "asset": "usdcbase",
+  "per_payment_cap": "0.25",
+  "per_address_daily_cap": "5.00",
+  "daily_cap": "20.00",
+  "new_address_cap": "0.05",
+  "allowed_payees": ["0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"],
+  "deny_unlisted": false
+}

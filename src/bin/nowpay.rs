@@ -8,9 +8,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
+use nowpayments_agent_cli::address::PayoutAddress;
 use nowpayments_agent_cli::agent;
+use nowpayments_agent_cli::money::MicroUsd;
+use nowpayments_agent_cli::policy::{Rail, SpendPolicy};
 use nowpayments_agent_cli::{
-    Client, ClientBuilder, CreatePayment, Error, EstimateRequest, MinAmountRequest, WaitOptions,
+    Client, ClientBuilder, CreatePayment, Error, EstimateRequest, MinAmountRequest,
+    ValidateAddressRequest, WaitOptions,
 };
 use serde_json::{json, Value};
 
@@ -162,6 +166,18 @@ enum Command {
         body: Option<PathBuf>,
     },
 
+    /// Check an address before paying it.
+    Address {
+        #[command(subcommand)]
+        action: AddressAction,
+    },
+
+    /// Dry-run the spend policy without paying anything.
+    Policy {
+        #[command(subcommand)]
+        action: PolicyAction,
+    },
+
     /// Print tool definitions for an LLM function-calling loop.
     Tools,
 
@@ -169,12 +185,58 @@ enum Command {
     Guide,
 }
 
+/// Address subcommands.
+#[derive(Debug, Subcommand)]
+enum AddressAction {
+    /// Ask the API whether an address can receive a currency.
+    Validate {
+        /// The address, exactly as it would be paid.
+        address: String,
+        /// Currency ticker it would receive, e.g. usdcbase.
+        #[arg(long)]
+        currency: String,
+        /// Memo/tag for chains that need one.
+        #[arg(long)]
+        extra_id: Option<String>,
+    },
+}
+
+/// Policy subcommands.
+#[derive(Debug, Subcommand)]
+enum PolicyAction {
+    /// Decide a spend against a policy file. Sends nothing.
+    Check {
+        /// Path to the policy JSON.
+        #[arg(long)]
+        policy: PathBuf,
+        /// Payee address.
+        #[arg(long)]
+        to: String,
+        /// Amount in USD, six decimals at most.
+        #[arg(long)]
+        amount: String,
+        /// Which rail the spend would use.
+        #[arg(long, default_value = "address")]
+        rail: String,
+        /// Already spent today, all payees, in USD.
+        #[arg(long)]
+        spent_today: Option<String>,
+        /// Already spent today to this payee, in USD.
+        #[arg(long)]
+        spent_to_payee_today: Option<String>,
+    },
+}
+
 impl Command {
     /// Everything except status, tools, guide and signature checks needs a key.
     fn needs_auth(&self) -> bool {
         !matches!(
             self,
-            Command::Status | Command::Tools | Command::Guide | Command::IpnVerify { .. }
+            Command::Status
+                | Command::Tools
+                | Command::Guide
+                | Command::IpnVerify { .. }
+                | Command::Policy { .. }
         )
     }
 }
@@ -289,6 +351,84 @@ async fn run(cli: Cli) -> Result<Value, Error> {
 
         Command::Brief { payment_id } => {
             json!(client.payment(payment_id).await?.brief())
+        }
+
+        Command::Address {
+            action:
+                AddressAction::Validate {
+                    address,
+                    currency,
+                    extra_id,
+                },
+        } => {
+            // Parse locally first: a truncated or whitespace-carrying address is a typo, not a
+            // question for the API.
+            let parsed = PayoutAddress::parse(&address)?;
+            // Send the normalised form: the API rejects a `ethereum:0x...` prefix that our own
+            // parser is happy to strip.
+            let mut request = ValidateAddressRequest::new(parsed.normalized(), currency);
+            if let Some(extra_id) = extra_id {
+                request = request.extra_id(extra_id);
+            }
+            let validated = client.validate_payout_address(&request).await?;
+            json!({
+                "address": parsed.as_str(),
+                "kind": parsed.kind().as_str(),
+                "normalized": parsed.normalized(),
+                "currency": validated.currency,
+                "valid": validated.is_valid(),
+                "message": validated.message,
+            })
+        }
+
+        Command::Policy {
+            action:
+                PolicyAction::Check {
+                    policy,
+                    to,
+                    amount,
+                    rail,
+                    spent_today,
+                    spent_to_payee_today,
+                },
+        } => {
+            let policy = SpendPolicy::load(&policy)?;
+            let payee = PayoutAddress::parse(&to)?;
+            let amount = MicroUsd::parse(&amount)?;
+            let rail = match rail.as_str() {
+                "x402" => Rail::X402,
+                "address" => Rail::Address,
+                other => {
+                    return Err(Error::Invalid(format!(
+                        "unknown rail {other:?}: expected \"address\" or \"x402\""
+                    )))
+                }
+            };
+            let spent = match spent_today {
+                Some(text) => MicroUsd::parse(&text)?,
+                None => MicroUsd::ZERO,
+            };
+            let spent_to_payee = match spent_to_payee_today {
+                Some(text) => MicroUsd::parse(&text)?,
+                None => MicroUsd::ZERO,
+            };
+            let verdict =
+                policy.check_with_payee_total(rail, &payee, amount, spent, spent_to_payee);
+            json!({
+                "verdict": verdict.as_str(),
+                "allow": verdict.is_allow(),
+                "rail": rail.as_str(),
+                "network": policy.network,
+                "asset": policy.asset,
+                "payee": payee.as_str(),
+                "payee_allowlisted": policy.is_allowed_payee(&payee),
+                "amount_usd": amount.to_string(),
+                "spent_today_usd": spent.to_string(),
+                "spent_to_payee_today_usd": spent_to_payee.to_string(),
+                "per_payment_cap_usd": policy.per_payment_cap.to_string(),
+                "daily_cap_usd": policy.daily_cap.to_string(),
+                "new_address_cap_usd": policy.new_address_cap.to_string(),
+            })
         }
 
         Command::IpnVerify { secret, sig, body } => {
