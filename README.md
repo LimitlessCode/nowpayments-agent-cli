@@ -1,10 +1,10 @@
-# nowpayments (Rust)
+# nowpayments-agent-cli (Rust)
 
-[![CI](https://github.com/LimitlessCode/nowpayments-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/LimitlessCode/nowpayments-rust/actions/workflows/ci.yml)
+[![CI](https://github.com/LimitlessCode/nowpayments-agent-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/LimitlessCode/nowpayments-agent-cli/actions/workflows/ci.yml)
 
 <p align="center">
   <img src="assets/banner.png" width="760"
-       alt="nowpayments — a Rust client and CLI for the NOWPayments crypto payment API, built for agents">
+       alt="nowpayments-agent-cli — a Rust client and CLI for the NOWPayments crypto payment API, built for agents">
 </p>
 
 Async Rust client for the [NOWPayments](https://nowpayments.io) API, built for
@@ -13,8 +13,9 @@ and verify the IPN webhook that tells you it happened.
 
 Two things ship here:
 
-- **`nowpayments`** — the library. Typed requests, typed responses, a status enum that
-  keeps unknown statuses instead of guessing, and `next_action()` for agents.
+- **`nowpayments-agent-cli`** — the library (import it as `nowpayments_agent_cli`). Typed
+  requests, typed responses, a status enum that keeps unknown statuses instead of guessing,
+  and `next_action()` for agents.
 - **`nowpay`** — a CLI that prints JSON, so an agent (or a shell script) can call the API
   without writing Rust.
 
@@ -34,28 +35,28 @@ place for every call in this README.
 
 ```toml
 [dependencies]
-nowpayments = { git = "https://github.com/LimitlessCode/nowpayments-rust" }
+nowpayments-agent-cli = { git = "https://github.com/LimitlessCode/nowpayments-agent-cli" }
 ```
 
 Library only, without the CLI's clap dependency:
 
 ```toml
-nowpayments = { git = "https://github.com/LimitlessCode/nowpayments-rust", default-features = false }
+nowpayments-agent-cli = { git = "https://github.com/LimitlessCode/nowpayments-agent-cli", default-features = false }
 ```
 
 The CLI (`nowpay`):
 
 ```sh
-cargo install --git https://github.com/LimitlessCode/nowpayments-rust
+cargo install --git https://github.com/LimitlessCode/nowpayments-agent-cli
 nowpay --help
 ```
 
 ## Library quickstart
 
 ```rust,no_run
-use nowpayments::{Client, CreatePayment, MinAmountRequest, WaitOptions};
+use nowpayments_agent_cli::{Client, CreatePayment, MinAmountRequest, WaitOptions};
 
-# async fn run() -> Result<(), nowpayments::Error> {
+# async fn run() -> Result<(), nowpayments_agent_cli::Error> {
 let client = Client::new(std::env::var("NOWPAYMENTS_API_KEY").unwrap())?;
 
 // 1. What can be paid, and how little is allowed?
@@ -170,8 +171,8 @@ NOWPayments signs webhooks with HMAC-SHA512 over a key-sorted JSON string. The c
 rebuilds that string from the raw body:
 
 ```rust,no_run
-# fn handler(raw_body: &[u8], signature: &str, secret: &str) -> Result<(), nowpayments::Error> {
-nowpayments::ipn::verify(raw_body, signature, secret)?;
+# fn handler(raw_body: &[u8], signature: &str, secret: &str) -> Result<(), nowpayments_agent_cli::Error> {
+nowpayments_agent_cli::ipn::verify(raw_body, signature, secret)?;
 // ... only now trust the payload
 # Ok(())
 # }

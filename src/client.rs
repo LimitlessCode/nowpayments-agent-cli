@@ -318,13 +318,13 @@ impl ClientBuilder {
             )));
         }
 
-        let http = HttpClient::builder()
-            .timeout(self.timeout.unwrap_or(Duration::from_secs(30)))
-            .user_agent(
-                self.user_agent
-                    .unwrap_or_else(|| format!("nowpayments-rs/{}", env!("CARGO_PKG_VERSION"))),
-            )
-            .build()?;
+        let http =
+            HttpClient::builder()
+                .timeout(self.timeout.unwrap_or(Duration::from_secs(30)))
+                .user_agent(self.user_agent.unwrap_or_else(|| {
+                    format!("nowpayments-agent-cli/{}", env!("CARGO_PKG_VERSION"))
+                }))
+                .build()?;
 
         Ok(Client {
             http,

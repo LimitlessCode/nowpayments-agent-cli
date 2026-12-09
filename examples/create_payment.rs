@@ -6,12 +6,13 @@
 //!
 //! This spends real money in production mode. Use a sandbox key and `Client::sandbox`.
 
-use nowpayments::{Client, CreatePayment, WaitOptions};
+use nowpayments_agent_cli::{Client, CreatePayment, WaitOptions};
 
 #[tokio::main]
-async fn main() -> Result<(), nowpayments::Error> {
-    let key = std::env::var("NOWPAYMENTS_API_KEY")
-        .map_err(|_| nowpayments::Error::Invalid("set NOWPAYMENTS_API_KEY first".to_string()))?;
+async fn main() -> Result<(), nowpayments_agent_cli::Error> {
+    let key = std::env::var("NOWPAYMENTS_API_KEY").map_err(|_| {
+        nowpayments_agent_cli::Error::Invalid("set NOWPAYMENTS_API_KEY first".to_string())
+    })?;
 
     // Swap this for `Client::sandbox(key)?` while testing.
     let client = Client::new(key)?;

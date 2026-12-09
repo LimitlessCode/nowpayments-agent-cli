@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use nowpayments::{
+use nowpayments_agent_cli::{
     Client, ClientBuilder, CreatePayment, Error, MinAmountRequest, NextAction, PaymentStatus,
     WaitOptions,
 };
@@ -305,7 +305,7 @@ fn debug_output_never_contains_the_api_key() {
 
 #[test]
 fn tool_definitions_look_like_function_calling_schemas() {
-    let tools = nowpayments::agent::tool_definitions();
+    let tools = nowpayments_agent_cli::agent::tool_definitions();
     let tools = tools.as_array().expect("array of tools");
     assert_eq!(tools.len(), 4);
 
@@ -316,5 +316,5 @@ fn tool_definitions_look_like_function_calling_schemas() {
     assert!(names.contains(&"create_payment"));
     assert!(names.contains(&"get_payment_status"));
     assert!(tools[0]["parameters"]["type"] == "object");
-    assert!(nowpayments::agent::AGENT_GUIDE.contains("finished"));
+    assert!(nowpayments_agent_cli::agent::AGENT_GUIDE.contains("finished"));
 }

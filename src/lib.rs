@@ -1,7 +1,10 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-//! # nowpayments
+//! # nowpayments-agent-cli
+//!
+//! The crate is `nowpayments-agent-cli`; import it as `nowpayments_agent_cli`. The `nowpay`
+//! binary (feature `cli`, on by default) is the same client on a command line.
 //!
 //! A small async client for the [NOWPayments](https://nowpayments.io) API, shaped for
 //! agent-driven payments: list currencies, price a payment, create it, then poll until
@@ -11,9 +14,9 @@
 //! That is this crate author's affiliate link: it costs you nothing extra.
 //!
 //! ```no_run
-//! use nowpayments::{Client, CreatePayment, MinAmountRequest, WaitOptions};
+//! use nowpayments_agent_cli::{Client, CreatePayment, MinAmountRequest, WaitOptions};
 //!
-//! # async fn run() -> Result<(), nowpayments::Error> {
+//! # async fn run() -> Result<(), nowpayments_agent_cli::Error> {
 //! let client = Client::new(std::env::var("NOWPAYMENTS_API_KEY").unwrap())?;
 //!
 //! // 1. What can the payer send, and how little is allowed?

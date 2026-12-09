@@ -1,13 +1,13 @@
 [package]
-name = "nowpayments"
+name = "nowpayments-agent-cli"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.75"
 description = "Rust client and CLI for the NOWPayments crypto payment API, built for agent-driven payments"
-repository = "https://github.com/LimitlessCode/nowpayments-rust"
+repository = "https://github.com/LimitlessCode/nowpayments-agent-cli"
 homepage = "https://account.nowpayments.io/create-account?link_id=2454732239"
 # Point this at docs.rs once the crate is published.
-documentation = "https://github.com/LimitlessCode/nowpayments-rust#readme"
+documentation = "https://github.com/LimitlessCode/nowpayments-agent-cli#readme"
 readme = "README.md"
 license = "MIT"
 keywords = ["nowpayments", "crypto", "payments", "agents", "api"]

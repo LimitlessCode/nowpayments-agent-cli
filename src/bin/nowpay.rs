@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use nowpayments::agent;
-use nowpayments::{
+use nowpayments_agent_cli::agent;
+use nowpayments_agent_cli::{
     Client, ClientBuilder, CreatePayment, Error, EstimateRequest, MinAmountRequest, WaitOptions,
 };
 use serde_json::{json, Value};
@@ -197,7 +197,7 @@ async fn run(cli: Cli) -> Result<Value, Error> {
     if cli.command.needs_auth() && cli.api_key.is_none() {
         return Err(Error::Invalid(format!(
             "missing API key: pass --api-key or set NOWPAYMENTS_API_KEY. No account yet? {}",
-            nowpayments::SIGNUP_URL
+            nowpayments_agent_cli::SIGNUP_URL
         )));
     }
 
@@ -303,7 +303,7 @@ async fn run(cli: Cli) -> Result<Value, Error> {
                     buffer
                 }
             };
-            nowpayments::ipn::verify(&raw, &sig, &secret)?;
+            nowpayments_agent_cli::ipn::verify(&raw, &sig, &secret)?;
             json!({"verified": true})
         }
 

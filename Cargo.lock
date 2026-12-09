@@ -765,7 +765,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "nowpayments"
+name = "nowpayments-agent-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
