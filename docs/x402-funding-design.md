@@ -54,11 +54,12 @@ must be authorized by, and debited from, the paying key. That single sentence ki
 | min-amount xmr→usdcbase | 0.0121148 XMR ≈ **$4.27** (floating); ltc→usdcbase ≈ $0.41 |
 | min-amount xmr→usdcsol | 0.0153682 XMR ≈ $5.41 |
 | fixed-rate floor (`/currencies?fixed_rate=true`) | `usdcbase` **$6.7776524**, `usdcsol` $6.9373836, `usdc` $9.9998409 |
-| `/v1/min-amount?...&is_fixed_rate=true` | rejected — fixed-rate pair minimums are **UNCONFIRMED** |
+| `/v1/min-amount?...&is_fixed_rate=true` | works with a fiat `currency_from`; usd→usdcbase = **$17.9453**; the crypto→crypto form still rejects the flag |
 | `usdcbase` asset record | network `base`, contract `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`, 6 dp, payout enabled — **the same USDC x402 settles in**, EIP-712 domain `("USD Coin","2")` |
-| `POST /v1/payout/validate-address` | works with `x-api-key` alone; OK for Base and Solana addresses |
+| `POST /v1/payout/validate-address` | works with `x-api-key` alone; `200` + plain text `OK` for Base and Solana, `400 BAD_ADDRESS_VALIDATION_REQUEST` for a truncated or wrong-chain address. **Format only**: `0x…0001` validates |
 | `POST /v1/auth` → JWT | 5-minute TTL, needs account **email + password** |
 | `POST /v1/payout` | JWT + whitelisted source IP + whitelisted destination address + **TOTP 2FA verify** per batch |
+| fixed vs floating, same asset | floating `valid_until` = created + **20 min**; fixed = created + **10 min**. `price_amount: 8 usd` cost **8.478439 USDC** fixed (6.0 % over spot) vs **7.178079 USDC** floating at 7 (2.5 %) — the fixed rate is a spread, not only a lock |
 | Fees | 1 % deposit published, 0 % payout service fee, network fee passed through; conversion fee **UNCONFIRMED** |
 | Crate bug | `CreatePayment` serialises `fixed_rate`; the API field is **`is_fixed_rate`** (16 occurrences in the official collection, `fixed_rate` only as a min-amount query param). `tests/api.rs` mocks the wrong body, so CI enshrines the bug. |
 
@@ -167,8 +168,10 @@ hybrid: automated reads, automated preflights, human-approved payouts.
 
 1. xmr→usdcbase **conversion fee** (range 0.5–1.5 %) — needs one real conversion receipt.
 2. **Payout fee** `F` — `GET /v1/payout/fee?currency=usdcbase&amount=...` returns it read-only; nobody ran it.
-3. Fixed-rate **pair** minimum for xmr→usdcbase — the endpoint rejects the flag.
+3. Fixed-rate **pair** minimum for xmr→usdcbase — *partly* closed: usd→usdcbase returns $17.9453, but a fixed-rate `usd` 8 payment was accepted at $8, so the query's `currency_from` semantics do not match the create call. Treat the number as a bound, not an answer.
 4. Confirmation counts NOWPayments actually requires per asset — inferred from p95 timings only.
+   (Both the 10-minute fixed-rate lock and the 20-minute floating window were measured; only the
+   10-minute one is shorter than an XMR confirmation, which is why fixed rate is banned in code.)
 5. `usdcsol` payout availability and whether the destination ATA is created for you.
 6. Whether whitelist changes are self-service in the dashboard or need support (1 vs 2 vs 5 business days).
 7. Base settlement gas at the chosen price — irrelevant to *our* P&L (the seller's facilitator pays it) but decisive for whether $0.001-class requests are viable at all.

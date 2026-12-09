@@ -5,6 +5,7 @@ mod currency;
 mod flex;
 mod id;
 mod payment;
+mod payout;
 mod status;
 mod validate;
 
@@ -12,6 +13,7 @@ pub use amount::{Estimate, EstimateRequest, MinAmount, MinAmountRequest};
 pub use currency::{Currencies, CurrencyEntry, CurrencyInfo, FullCurrencies, MerchantCoins};
 pub use id::Id;
 pub use payment::{CreatePayment, NextAction, Payment, PaymentBrief, PaymentStatus};
+pub use payout::{ValidateAddressRequest, ValidatedAddress};
 pub use status::ApiStatus;
 
 // Deserialisation helpers for the API's loose number/string typing. Crate-internal.

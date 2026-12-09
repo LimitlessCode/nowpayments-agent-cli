@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use nowpayments_agent_cli::{
     Client, ClientBuilder, CreatePayment, Error, MinAmountRequest, NextAction, Payment,
-    PaymentStatus, WaitOptions,
+    PaymentStatus, ValidateAddressRequest, WaitOptions,
 };
 use serde_json::json;
 use wiremock::matchers::{body_json, header, method, path, query_param};
@@ -330,6 +330,79 @@ async fn a_client_without_a_key_says_so_instead_of_sending() {
     assert!(matches!(error, Error::Invalid(_)));
     assert!(error.to_string().contains("API key"));
     assert!(!error.agent_hint().is_empty());
+}
+
+#[tokio::test]
+async fn validate_address_reads_the_plain_ok_body() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/v1/payout/validate-address"))
+        .and(header("x-api-key", "test-key"))
+        .and(body_json(json!({
+            "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            "currency": "usdcbase"
+        })))
+        // The live endpoint answers `200 OK` with the text `OK`, not JSON.
+        .respond_with(ResponseTemplate::new(200).set_body_string("OK"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let checked = client(&server)
+        .validate_payout_address(&ValidateAddressRequest::new(
+            "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            "usdcbase",
+        ))
+        .await
+        .expect("valid address");
+
+    assert!(checked.is_valid());
+    assert_eq!(checked.message, "OK");
+    assert_eq!(checked.currency, "usdcbase");
+}
+
+#[tokio::test]
+async fn validate_address_surfaces_the_api_rejection() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/v1/payout/validate-address"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "status": false,
+            "statusCode": 400,
+            "code": "BAD_ADDRESS_VALIDATION_REQUEST",
+            "message": "Invalid payout address: USDCBASE 0xdeadbeef"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let error = client(&server)
+        .validate_payout_address(&ValidateAddressRequest::new("0xdeadbeef", "usdcbase"))
+        .await
+        .expect_err("invalid address");
+
+    match error {
+        Error::Api {
+            status, message, ..
+        } => {
+            assert_eq!(status, 400);
+            assert!(message.contains("Invalid payout address"), "{message}");
+        }
+        other => panic!("expected an API error, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn validate_address_rejects_an_injected_address_without_a_round_trip() {
+    let server = MockServer::start().await;
+    // No mock mounted: any request would 404 and fail the test differently.
+    let error = client(&server)
+        .validate_payout_address(&ValidateAddressRequest::new("0x12\n34", "usdcbase"))
+        .await
+        .expect_err("whitespace must be refused locally");
+    assert!(matches!(error, Error::Invalid(_)), "{error:?}");
 }
 
 #[test]

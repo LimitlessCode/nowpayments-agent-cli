@@ -102,10 +102,43 @@ if settled.is_paid_in_full() {
 | `create_payment(&CreatePayment)` | `POST /payment` |
 | `payment(id)` | `GET /payment/{payment_id}` |
 | `wait_for_payment(id, WaitOptions)` | polling loop over `/payment/{id}` |
+| `validate_payout_address(&ValidateAddressRequest)` | `POST /payout/validate-address` |
 
 Invoices per se are not modelled: create a payment and hand the payer the address, or add
-`/invoice` yourself from the same types. Payouts, balances and subscriptions are out of
-scope.
+`/invoice` yourself from the same types. Balances, subscription plans and the JWT-authenticated
+payout endpoints are out of scope; address validation is in scope because it needs only the API key.
+
+## Money, addresses and caps
+
+Three types carry the decisions that a `f64` and a raw `String` would lose. They are the shared core
+of both payment rails (see [`docs/rails.md`](docs/rails.md)).
+
+```rust
+use nowpayments_agent_cli::address::PayoutAddress;
+use nowpayments_agent_cli::money::MicroUsd;
+use nowpayments_agent_cli::policy::{Rail, SpendPolicy, Verdict};
+
+let policy = SpendPolicy::load("examples/policy.example.json")?;
+let payee = PayoutAddress::parse("ethereum:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913")?;
+let amount = MicroUsd::parse("0.05")?; // exact, no float
+
+match policy.check(Rail::X402, &payee, amount, MicroUsd::ZERO) {
+    Verdict::Allow => { /* sign and send */ }
+    Verdict::NeedsApproval { reason } => { /* ask a human, record the answer */ }
+    Verdict::Deny { reason } => { /* log and stop */ }
+}
+```
+
+- `PayoutAddress` rejects the zero address, truncated EVM addresses, malformed base58, embedded
+  whitespace and invisible characters, and strips `ethereum:` / `solana:` prefixes.
+- `MicroUsd` parses `"0.05"` to `50_000` and refuses anything that cannot be represented exactly.
+- `SpendPolicy` holds the per-payment cap, daily cap, per-address daily cap, new-address cap and
+  allowlist. It is loaded once with `deny_unknown_fields`, so a mistyped cap is an error instead of a
+  missing limit, and it refuses to load an incoherent policy.
+
+One caveat measured on the live API: `validate_payout_address` checks the **format**, not ownership.
+`0x0000000000000000000000000000000000000001` validates for `usdcbase`. It catches a truncated paste
+or a wrong-chain paste; only the allowlist catches a wrong payee.
 
 ## Built for agents
 
@@ -153,6 +186,15 @@ nowpay create --price 50 --pay btc --order-id order-42 --description "Pro plan"
 nowpay get 5077125051
 nowpay brief 5077125051
 nowpay wait 5077125051 --interval 15 --timeout 1800
+
+# Before paying an address that arrived in a message: is it even the right shape?
+nowpay address validate 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 --currency usdcbase
+# {"address":"0x8335...","currency":"usdcbase","kind":"evm","message":"OK","valid":true}
+
+# Would the spend policy allow it? Sends nothing, needs no API key.
+nowpay policy check --policy examples/policy.example.json \
+  --to 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 --amount 0.05 --rail x402
+# {"allow":true,"verdict":"allow","per_payment_cap_usd":"0.25",...}
 ```
 
 Use `--sandbox` for `api.sandbox.nowpayments.io`, `--base-url` to point anywhere else, and
