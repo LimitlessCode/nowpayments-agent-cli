@@ -252,8 +252,11 @@ pub struct CreatePayment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payout_extra_id: Option<String>,
     /// Lock the rate for ten minutes instead of using the live rate.
+    ///
+    /// Serialised as `is_fixed_rate`; the API ignores a bare `fixed_rate` field, which silently
+    /// downgrades the payment to a floating-rate quote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fixed_rate: Option<bool>,
+    pub is_fixed_rate: Option<bool>,
     /// Bill the exchange fee to the payer rather than absorbing it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_fee_paid_by_user: Option<bool>,
@@ -278,7 +281,7 @@ impl CreatePayment {
             payout_address: None,
             payout_currency: None,
             payout_extra_id: None,
-            fixed_rate: None,
+            is_fixed_rate: None,
             is_fee_paid_by_user: None,
         }
     }
@@ -320,9 +323,13 @@ impl CreatePayment {
         self
     }
 
-    /// Lock the exchange rate for ten minutes.
+    /// Lock the exchange rate for ten minutes (sent as `is_fixed_rate`).
+    ///
+    /// The lock is shorter than a Monero confirmation window, so a fixed-rate XMR payment can expire
+    /// before it is confirmed. Prefer the floating rate unless the payer is fast and the amount is
+    /// small.
     pub fn fixed_rate(mut self, yes: bool) -> Self {
-        self.fixed_rate = Some(yes);
+        self.is_fixed_rate = Some(yes);
         self
     }
 
