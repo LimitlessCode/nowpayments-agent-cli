@@ -2,7 +2,7 @@
 name = "nowpayments-agent-cli"
 version = "0.1.1"
 edition = "2021"
-rust-version = "1.75"
+rust-version = "1.85"
 description = "Rust client and CLI for the NOWPayments crypto payment API, built for agent-driven payments"
 repository = "https://github.com/LimitlessCode/nowpayments-agent-cli"
 homepage = "https://account.nowpayments.io/create-account?link_id=2454732239"
@@ -26,12 +26,27 @@ hex = "0.4"
 # Only used for the polling loop's sleep.
 tokio = { version = "1", features = ["time"] }
 clap = { version = "4", features = ["derive", "env"], optional = true }
+# x402 payer: EIP-3009 signing and the v2 header payload. Off by default so a plain
+# `cargo build` cannot link a signer at all.
+alloy-primitives = { version = "1", default-features = false, features = ["std"], optional = true }
+alloy-signer = { version = "1", default-features = false, optional = true }
+alloy-signer-local = { version = "1", default-features = false, features = ["keystore"], optional = true }
+base64 = { version = "0.22", optional = true }
+getrandom = { version = "0.3", optional = true }
 
 [features]
 # The CLI is on by default so `cargo install --path .` gives you the `nowpay` binary.
 # Library consumers who want to skip clap: default-features = false.
 default = ["cli"]
 cli = ["dep:clap", "tokio/rt-multi-thread", "tokio/macros"]
+# Signing, paying and the ledger. Adds alloy + base64 + getrandom.
+x402 = [
+    "dep:alloy-primitives",
+    "dep:alloy-signer",
+    "dep:alloy-signer-local",
+    "dep:base64",
+    "dep:getrandom",
+]
 
 [[bin]]
 name = "nowpay"

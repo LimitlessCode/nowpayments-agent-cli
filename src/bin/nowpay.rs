@@ -10,8 +10,12 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use nowpayments_agent_cli::address::PayoutAddress;
 use nowpayments_agent_cli::agent;
+#[cfg(feature = "x402")]
+use nowpayments_agent_cli::ledger::Ledger;
 use nowpayments_agent_cli::money::MicroUsd;
 use nowpayments_agent_cli::policy::{Rail, SpendPolicy};
+#[cfg(feature = "x402")]
+use nowpayments_agent_cli::x402::{KnownAsset, Payer, PaymentRequired};
 use nowpayments_agent_cli::{
     Client, ClientBuilder, CreatePayment, Error, EstimateRequest, MinAmountRequest,
     ValidateAddressRequest, WaitOptions,
@@ -178,6 +182,14 @@ enum Command {
         action: PolicyAction,
     },
 
+    /// x402: read a challenge, sign a payment, never touch a chain directly.
+    ///
+    /// Needs the `x402` build feature: `cargo install --features x402`.
+    X402 {
+        #[command(subcommand)]
+        action: X402Action,
+    },
+
     /// Print tool definitions for an LLM function-calling loop.
     Tools,
 
@@ -227,6 +239,48 @@ enum PolicyAction {
     },
 }
 
+/// Where the challenge comes from.
+#[derive(Debug, clap::Args, Clone)]
+struct ChallengeSource {
+    /// The base64 PAYMENT-REQUIRED header value.
+    #[arg(long, group = "source")]
+    header: Option<String>,
+    /// A file holding the header value or the JSON challenge.
+    #[arg(long, group = "source")]
+    file: Option<PathBuf>,
+    /// Fetch the URL and read its 402 challenge.
+    #[arg(long, group = "source")]
+    url: Option<String>,
+}
+
+/// x402 subcommands.
+#[derive(Debug, Subcommand)]
+enum X402Action {
+    /// Decode a challenge and say what it would cost.
+    Inspect {
+        #[command(flatten)]
+        source: ChallengeSource,
+    },
+
+    /// Sign a payment for a challenge. Dry run unless --confirm is given.
+    Pay {
+        #[command(flatten)]
+        source: ChallengeSource,
+        /// Spend policy file.
+        #[arg(long)]
+        policy: PathBuf,
+        /// Append-only ledger file. Created if missing.
+        #[arg(long)]
+        ledger: PathBuf,
+        /// Environment variable holding the payer's hex private key.
+        #[arg(long, default_value = "X402_PRIVATE_KEY")]
+        key_env: String,
+        /// Actually sign. Without this, nothing is signed and nothing is spent.
+        #[arg(long)]
+        confirm: bool,
+    },
+}
+
 impl Command {
     /// Everything except status, tools, guide and signature checks needs a key.
     fn needs_auth(&self) -> bool {
@@ -237,6 +291,7 @@ impl Command {
                 | Command::Guide
                 | Command::IpnVerify { .. }
                 | Command::Policy { .. }
+                | Command::X402 { .. }
         )
     }
 }
@@ -431,6 +486,16 @@ async fn run(cli: Cli) -> Result<Value, Error> {
             })
         }
 
+        #[cfg(feature = "x402")]
+        Command::X402 { action } => x402_command(action).await?,
+
+        #[cfg(not(feature = "x402"))]
+        Command::X402 { .. } => {
+            return Err(Error::Invalid(
+                "this build has no x402 support: rebuild with --features x402".to_string(),
+            ))
+        }
+
         Command::IpnVerify { secret, sig, body } => {
             let raw = match body {
                 Some(path) => std::fs::read(&path)
@@ -453,6 +518,154 @@ async fn run(cli: Cli) -> Result<Value, Error> {
     };
 
     Ok(value)
+}
+
+/// Read a challenge from the header, a file, or a live 402 response.
+#[cfg(feature = "x402")]
+async fn load_challenge(source: &ChallengeSource) -> Result<PaymentRequired, Error> {
+    if let Some(header) = &source.header {
+        return PaymentRequired::from_header(header);
+    }
+    if let Some(path) = &source.file {
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| Error::Invalid(format!("could not read {path:?}: {error}")))?;
+        let trimmed = text.trim();
+        // A file may hold either the header value or the decoded JSON challenge.
+        return if trimmed.starts_with('{') {
+            PaymentRequired::from_json(trimmed)
+        } else {
+            PaymentRequired::from_header(trimmed)
+        };
+    }
+    if let Some(url) = &source.url {
+        let response = reqwest::Client::new()
+            .get(url)
+            .send()
+            .await
+            .map_err(|error| Error::Invalid(format!("could not reach {url}: {error}")))?;
+        let status = response.status();
+        if status.as_u16() != 402 {
+            return Err(Error::Invalid(format!(
+                "{url} answered {status}, not 402: there is no x402 challenge to pay"
+            )));
+        }
+        let header = response
+            .headers()
+            .get(PAYMENT_REQUIRED_HEADER.to_ascii_lowercase())
+            .and_then(|value| value.to_str().ok())
+            .ok_or_else(|| {
+                Error::Invalid(format!(
+                    "{url} answered 402 without a {PAYMENT_REQUIRED_HEADER} header"
+                ))
+            })?
+            .to_string();
+        return PaymentRequired::from_header(&header);
+    }
+    Err(Error::Invalid(
+        "give one of --header, --file or --url".to_string(),
+    ))
+}
+
+#[cfg(feature = "x402")]
+const PAYMENT_REQUIRED_HEADER: &str = "PAYMENT-REQUIRED";
+
+#[cfg(feature = "x402")]
+async fn x402_command(action: X402Action) -> Result<Value, Error> {
+    match action {
+        X402Action::Inspect { source } => {
+            let required = load_challenge(&source).await?;
+            let offers: Vec<Value> = required
+                .accepts
+                .iter()
+                .map(|requirements| {
+                    let amount = KnownAsset::usdc_base()
+                        .amount_to_usd(&requirements.amount)
+                        .map(|usd| usd.to_string())
+                        .unwrap_or_else(|_| "not a 6-decimal USDC amount".to_string());
+                    let payable = KnownAsset::usdc_base()
+                        .accepts(requirements)
+                        .map(|_| true)
+                        .unwrap_or(false);
+                    json!({
+                        "scheme": requirements.scheme,
+                        "network": requirements.network,
+                        "amount_base_units": requirements.amount,
+                        "amount_usd": amount,
+                        "asset": requirements.asset,
+                        "pay_to": requirements.pay_to,
+                        "max_timeout_seconds": requirements.max_timeout_seconds,
+                        "transfer_method": requirements.extra.method(),
+                        "domain_name": requirements.extra.name,
+                        "domain_version": requirements.extra.version,
+                        "payable_by_this_client": payable,
+                    })
+                })
+                .collect();
+
+            Ok(json!({
+                "x402_version": required.x402_version,
+                "error": required.error,
+                "resource": required.resource,
+                "offers": offers,
+                "note": "PAYMENT-SIGNATURE is a spend once signed: the seller's facilitator can put it on chain until validBefore.",
+            }))
+        }
+
+        X402Action::Pay {
+            source,
+            policy,
+            ledger,
+            key_env,
+            confirm,
+        } => {
+            let required = load_challenge(&source).await?;
+            let policy = SpendPolicy::load(&policy)?;
+            let ledger = Ledger::open(&ledger)?;
+
+            if !confirm {
+                // Dry run: same checks, same numbers, no key read and no signature.
+                let key_placeholder = nowpayments_agent_cli::x402::signer_from_hex(
+                    "0000000000000000000000000000000000000000000000000000000000000001",
+                )?;
+                let payer = Payer::new(&key_placeholder, &policy, KnownAsset::usdc_base());
+                let (requirements, amount, verdict) = payer.check(&required, &ledger)?;
+                return Ok(json!({
+                    "dry_run": true,
+                    "resource": required.resource.url,
+                    "pay_to": requirements.pay_to,
+                    "amount_usd": amount.to_string(),
+                    "network": requirements.network,
+                    "valid_seconds": requirements.max_timeout_seconds,
+                    "verdict": verdict.as_str(),
+                    "would_sign": verdict.is_allow(),
+                    "next": if verdict.is_allow() {
+                        "pass --confirm to sign"
+                    } else {
+                        "a human must approve this spend"
+                    },
+                }));
+            }
+
+            let signer = nowpayments_agent_cli::x402::signer_from_env(&key_env)?;
+            let mut ledger = ledger;
+            let payer = Payer::new(&signer, &policy, KnownAsset::usdc_base());
+            let prepared = payer.authorize(&required, &mut ledger)?;
+
+            Ok(json!({
+                "signed": true,
+                "header_name": "PAYMENT-SIGNATURE",
+                "header_value": prepared.header,
+                "payer": prepared.authorization.from.to_string(),
+                "pay_to": prepared.authorization.to.to_string(),
+                "amount_usd": prepared.amount.to_string(),
+                "nonce": format!("{}", prepared.authorization.nonce),
+                "valid_before": prepared.authorization.valid_before.to_string(),
+                "signature": prepared.signature,
+                "ledger": ledger.path().display().to_string(),
+                "next": "repeat the same request with this header added; the seller's facilitator broadcasts it and pays the gas.",
+            }))
+        }
+    }
 }
 
 fn build_client(cli: &Cli) -> Result<Client, Error> {

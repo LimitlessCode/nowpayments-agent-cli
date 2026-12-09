@@ -48,9 +48,12 @@ pub mod agent;
 pub mod client;
 pub mod error;
 pub mod ipn;
+pub mod ledger;
 pub mod money;
 pub mod policy;
 pub mod types;
+#[cfg(feature = "x402")]
+pub mod x402;
 
 pub use client::{Client, ClientBuilder, WaitOptions, PRODUCTION_BASE_URL, SANDBOX_BASE_URL};
 pub use error::{Error, Result};

@@ -195,7 +195,56 @@ nowpay address validate 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 --currency us
 nowpay policy check --policy examples/policy.example.json \
   --to 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 --amount 0.05 --rail x402
 # {"allow":true,"verdict":"allow","per_payment_cap_usd":"0.25",...}
+
+# What is this 402 actually asking for, and can I pay it?
+nowpay x402 inspect --url https://api.example.com/premium-data --pretty
+
+# Pay it. Dry run first: prints the price and the verdict, signs nothing.
+nowpay x402 pay --url https://api.example.com/premium-data \
+  --policy examples/policy.example.json --ledger ledger.jsonl
+# add --confirm to sign; the key is read from $X402_PRIVATE_KEY, never from an argument
 ```
+
+## x402 payments (rail A)
+
+`x402` is the rail where the payer signs and someone else pays the gas. The seller answers `402`
+with a base64 `PAYMENT-REQUIRED` challenge; this crate checks it against the spend policy, records
+the spend in an append-only ledger, signs an EIP-3009 `transferWithAuthorization`, and hands back
+the base64 `PAYMENT-SIGNATURE` header. The seller's facilitator broadcasts it.
+
+Everything here is behind the `x402` feature, so a plain build links no signer:
+
+```sh
+cargo build --features x402
+```
+
+```rust,no_run
+use nowpayments_agent_cli::ledger::Ledger;
+use nowpayments_agent_cli::policy::SpendPolicy;
+use nowpayments_agent_cli::x402::{KnownAsset, Payer, PaymentRequired};
+
+# fn run() -> Result<(), nowpayments_agent_cli::Error> {
+let required = PaymentRequired::from_header(&std::env::var("PAYMENT_REQUIRED").unwrap())?;
+let signer = nowpayments_agent_cli::x402::signer_from_env("X402_PRIVATE_KEY")?;
+let policy = SpendPolicy::load("examples/policy.example.json")?;
+let mut ledger = Ledger::open("ledger.jsonl")?;
+
+let payer = Payer::new(&signer, &policy, KnownAsset::usdc_base());
+let prepared = payer.authorize(&required, &mut ledger)?;
+println!("{}: {}", nowpayments_agent_cli::x402::PAYMENT_SIGNATURE_HEADER, prepared.header);
+# Ok(())
+# }
+```
+
+Three properties worth knowing before pointing this at money:
+
+- **The ledger row is written before the signature.** The row is keyed by `(rail, from, nonce)` and
+  a duplicate is refused, so a crash cannot leave a live authorization that nothing knows about.
+- **A signature is a spend.** Whoever holds the header can put it on chain until `validBefore`, so
+  the policy runs first and `NeedsApproval` stops short of signing.
+- **Only `eip155:8453` and `usdcbase` are accepted**, with the token's own EIP-712 domain
+  (`("USD Coin", "2")`). A challenge for another chain, another token, or a different domain name is
+  refused rather than best-effort signed.
 
 Use `--sandbox` for `api.sandbox.nowpayments.io`, `--base-url` to point anywhere else, and
 `--pretty` when a human is reading.

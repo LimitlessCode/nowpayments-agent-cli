@@ -39,6 +39,14 @@ pub enum Error {
     #[error("invalid request: {0}")]
     Invalid(String),
 
+    /// The spend policy refused the payment outright.
+    #[error("spend refused by policy: {0}")]
+    Refused(String),
+
+    /// The spend policy wants a human to approve this specific payment first.
+    #[error("spend needs approval: {0}")]
+    NeedsApproval(String),
+
     /// `wait_for_payment` gave up before the payment reached a final status.
     #[error("timed out waiting for payment {payment_id}; last status was {last}")]
     WaitTimeout {
@@ -69,6 +77,8 @@ impl Error {
             Error::Http(_) => "http",
             Error::Decode { .. } => "decode",
             Error::Invalid(_) => "invalid",
+            Error::Refused(_) => "refused",
+            Error::NeedsApproval(_) => "needs_approval",
             Error::WaitTimeout { .. } => "wait_timeout",
             Error::InvalidSignature => "invalid_signature",
             Error::InvalidIpnBody => "invalid_ipn_body",
@@ -118,6 +128,12 @@ impl Error {
                 "The API returned something unexpected. Check the raw body; do not assume success."
             }
             Error::Invalid(_) => "Fix the request before sending it.",
+            Error::Refused(_) => {
+                "The spend policy refused this payment. Do not rephrase and retry; the limit is the answer."
+            }
+            Error::NeedsApproval(_) => {
+                "A human must approve this payment. Surface it with the reason and wait."
+            }
             Error::WaitTimeout { .. } => {
                 "The payment has not settled yet. Poll the status again later or hand it to a human."
             }
