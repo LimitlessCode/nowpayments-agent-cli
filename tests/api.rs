@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use nowpayments_agent_cli::{
-    Client, ClientBuilder, CreatePayment, Error, MinAmountRequest, NextAction, PaymentStatus,
-    WaitOptions,
+    Client, ClientBuilder, CreatePayment, Error, MinAmountRequest, NextAction, Payment,
+    PaymentStatus, WaitOptions,
 };
 use serde_json::json;
 use wiremock::matchers::{body_json, header, method, path, query_param};
@@ -33,7 +33,8 @@ async fn create_payment_sends_the_expected_body_and_reads_the_response() {
             "price_currency": "usd",
             "pay_currency": "btc",
             "order_id": "order-42",
-            "fixed_rate": true
+            // Wire name is `is_fixed_rate`; a bare `fixed_rate` is ignored by the API.
+            "is_fixed_rate": true
         })))
         .respond_with(ResponseTemplate::new(201).set_body_json(json!({
             "payment_id": 5077125051u64,
@@ -66,6 +67,41 @@ async fn create_payment_sends_the_expected_body_and_reads_the_response() {
     assert_eq!(payment.payment_status, PaymentStatus::Waiting);
     assert_eq!(payment.next_action(), NextAction::AwaitTransfer);
     assert_eq!(payment.brief().next_action, "await_transfer");
+}
+
+#[test]
+fn create_payment_serialises_the_api_field_name_for_fixed_rate() {
+    // Regression: the request used to send `fixed_rate`, which the API ignores, so a "fixed"
+    // payment silently ran on the floating rate and could expire mid-confirmation.
+    let body = serde_json::to_value(CreatePayment::new(50.0, "usd", "btc").fixed_rate(true))
+        .expect("request serialises");
+
+    assert_eq!(body.get("is_fixed_rate"), Some(&json!(true)));
+    assert_eq!(
+        body.get("fixed_rate"),
+        None,
+        "the API does not read this key"
+    );
+}
+
+#[test]
+fn create_payment_reports_a_fixed_rate_payment_from_the_response() {
+    // The create response echoes the flag; a floating quote must not read back as fixed.
+    let fixing: Payment = serde_json::from_value(json!({
+        "payment_id": "5077125051",
+        "payment_status": "waiting",
+        "pay_address": "bc1qexampleaddress",
+        "price_amount": 50,
+        "price_currency": "usd",
+        "pay_amount": 0.0008,
+        "pay_currency": "btc",
+        "is_fixed_rate": true,
+        "is_fee_paid_by_user": false
+    }))
+    .expect("response parses");
+
+    assert_eq!(fixing.is_fixed_rate, Some(true));
+    assert_eq!(fixing.is_fee_paid_by_user, Some(false));
 }
 
 #[tokio::test]
