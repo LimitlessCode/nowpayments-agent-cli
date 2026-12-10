@@ -18,6 +18,9 @@
 use std::fmt;
 use std::str::FromStr;
 
+use serde::de::{self, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
 use crate::{Error, Result};
 
 /// Micro-USD per USD. One micro-USD is one millionth of a dollar.
@@ -128,6 +131,33 @@ impl fmt::Display for MicroUsd {
             digits.pop();
         }
         write!(f, "{whole}.{digits}")
+    }
+}
+
+/// Serialise as a decimal string, so a ledger line reads `"amount": "0.05"` and never a float.
+impl Serialize for MicroUsd {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for MicroUsd {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct MicroUsdVisitor;
+
+        impl Visitor<'_> for MicroUsdVisitor {
+            type Value = MicroUsd;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a decimal USD amount such as \"0.05\"")
+            }
+
+            fn visit_str<E: de::Error>(self, value: &str) -> std::result::Result<MicroUsd, E> {
+                MicroUsd::parse(value).map_err(|error| E::custom(error.to_string()))
+            }
+        }
+
+        deserializer.deserialize_str(MicroUsdVisitor)
     }
 }
 

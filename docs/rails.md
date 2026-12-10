@@ -66,7 +66,7 @@ transfer cannot satisfy a 402 (no signature over the challenge).
 
 ## Implementation status
 
-Landed on `feat/address-payments` (library + CLI, no signing yet):
+Landed so far (`main` has the policy core; `feat/x402-eip3009` adds the ledger and rail A):
 
 | Piece | State |
 | --- | --- |
@@ -75,8 +75,10 @@ Landed on `feat/address-payments` (library + CLI, no signing yet):
 | `src/policy.rs` — `SpendPolicy`, `Verdict` | done, tested |
 | `Client::validate_payout_address`, `nowpay address validate` | done, tested against the live API |
 | `nowpay policy check` — dry-run a spend | done, tested |
-| `src/ledger.rs` — append-only ledger, unique nonce | **not yet** — next branch |
-| Rail A signing (EIP-3009 `transferWithAuthorization`) | **not yet** — needs `k256` + `sha3` |
+| `src/ledger.rs` — append-only ledger, unique `(rail, from, nonce)` | done, tested |
+| Rail A signing (EIP-3009 `transferWithAuthorization`) | done behind `--features x402`; digest cross-checked with ethers v6. **Never accepted by a real facilitator yet** — see the status section of `docs/x402.md` |
+| `nowpay x402 inspect` / `x402 pay` (dry run, `--confirm`) | done; `PAYMENT-SIGNATURE` header emitted |
+| Reading `PAYMENT-RESPONSE` and reconciling settlement | **not yet** — the ledger can record `settled`/`failed`, nothing fills it in |
 | Rail B signing (ERC-20 `transfer`) + gas guard | **not yet** — needs an RPC client |
 | Human approval flow for `NeedsApproval` | **not yet** — the verdict exists, nothing collects a yes |
 

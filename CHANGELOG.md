@@ -6,6 +6,11 @@ All notable changes to `nowpayments-agent-cli` are recorded here. The format fol
 
 ## [Unreleased]
 
+> **The x402 payer below is experimental and must not be released as working.** Signing is verified
+> against an independent implementation; settlement is not verified at all, because no facilitator
+> has accepted a `PAYMENT-SIGNATURE` from this client yet. `x402::VERIFIED` is `false` and the CLI
+> warns on stderr whenever it signs. The gate that clears it is in `docs/x402.md`.
+
 ### Added
 
 - **`address::PayoutAddress`** — parses and classifies a payout destination before it is used as
@@ -32,6 +37,56 @@ All notable changes to `nowpayments-agent-cli` are recorded here. The format fol
 - **`nowpay policy check --policy <file> --to <address> --amount <usd>`** — dry-runs a spend against
   a policy and prints the verdict. Sends nothing, needs no API key.
 - **`examples/policy.example.json`** — a working policy file to copy.
+
+- **`ledger::Ledger`** — the record that makes a signature accountable: JSONL, append-only, one
+  line per payment keyed by `(rail, from, nonce)`, and a second line for each state change so the
+  original record is never rewritten. A duplicate key is refused, which is what stops a second
+  payment from reusing a nonce. Totals in flight count as spent, so a pending authorization is
+  already off the budget.
+- **`x402::Payer`** — an EIP-3009 x402 payer behind the `x402` feature (alloy, so a default build
+  links no signer at all). Decodes a base64 `PAYMENT-REQUIRED` challenge, picks the one acceptable
+  offer (same network as the policy, the known asset, scheme `exact`, method `eip3009`, matching
+  EIP-712 domain name and version), runs the spend policy, then writes the ledger row and only then
+  signs `transferWithAuthorization`. The nonce is 32 random bytes, `validAfter` is 0, `validBefore`
+  is now plus the seller's `maxTimeoutSeconds`, and the result is the base64 `PAYMENT-SIGNATURE`
+  header. The payer needs no ETH and no RPC: the seller's facilitator broadcasts and pays the gas.
+- **`nowpay x402 inspect`** — decode a challenge from `--header`, `--file` or `--url`, and show each
+  offer with its USD price and whether this client can pay it. Reaching `--url` stops at the `402`.
+- **`nowpay x402 pay`** — dry run by default (it prints the amount and the verdict and signs
+  nothing, and reads no key), `--confirm` to sign. The key comes from `$X402_PRIVATE_KEY` or
+  `--key-env`, never from an argument, and is never echoed in an error.
+- **`Error::Refused` / `Error::NeedsApproval`** — the two ways the policy says no, separated because
+  they need different behaviour: a refusal is final, an approval request goes to a human.
+
+### Changed
+
+- **`rust-version` is now 1.85**, up from 1.75, because the signer stack needs it. Nothing else
+  changed for a default build: the feature is off, so a plain `cargo build` still links no signer
+  and gains no new dependencies.
+
+### Notes from signing this, not just reading the spec
+
+- **The payload had the wrong shape for a real facilitator**, and no test noticed because every
+  test was written from the same reading of the spec as the code. `payload.signature` was serialised
+  as a JSON array of 65 integers; the schema says `"signature": "0x2d6a…"`, a hex string, and a
+  facilitator that decodes it as a string rejects an array. The header test now asserts the shape
+  field by field — top-level keys, `signature` a 132-character hex string equal to the one returned,
+  `nonce` a 66-character hex string, all six authorization fields present — so the next reading
+  error has to argue with a test.
+
+- The EIP-712 digest was recomputed with a different implementation (ethers v6, `TypedDataEncoder`)
+  from the same challenge and the same key: byte-identical digest, and `recoverAddress` returned the
+  payer. Hand-rolling `keccak256(0x1901 ‖ domainSeparator ‖ structHash)` is exactly the kind of code
+  that looks right and signs the wrong thing, so it is checked against a second implementation
+  rather than against itself.
+- `asset` and `payTo` are kept as `String` in `PaymentRequirements`, not `Address`. A Solana
+  challenge puts base58 in both fields, and a typed field turns "the seller wants a chain I do not
+  pay on" into `invalid string length at line 1 column 359`. As strings, the refusal reads
+  `no acceptable payment: the seller offers solana:…, this payer pays usdcbase on eip155:8453`.
+- A signature has to be recorded before it exists. The ledger row is written as `pending` with the
+  digest, the signature is produced, and the row is then advanced to `signed` — so a crash between
+  the two leaves a row that says a signature may exist, which is recoverable, instead of a live
+  authorization that nothing knows about.
 
 ### Notes from measuring these endpoints against the live API
 
