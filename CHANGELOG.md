@@ -72,9 +72,11 @@ All notable changes to `nowpayments-agent-cli` are recorded here. The format fol
 - Regression tests: the serialised body must contain `is_fixed_rate` and must never contain
   `fixed_rate`; the create response must read the echoed flag back as `Some(true)` / `Some(false)`
   rather than `None`.
-- `docs/x402-funding-design.md` — design report for funding an x402-paying agent from XMR/LTC through
-  NOWPayments: why a swap-per-402 cannot work, the measured latency/minimum/fee numbers, the async
-  funding loop and the synchronous spending loop, and the policy constants.
+- `docs/x402.md` — protocol notes and the two-loop architecture for paying x402 sellers from a
+  crypto balance held at a processor: the x402 v2 surface, why a swap per request cannot work, the
+  async funding loop and the synchronous spending loop, the ledger-before-signing rule, and what is
+  still unmeasured. The design report it replaces carried treasury sizing and a contract-level
+  review; those stay out of a public repository.
 - `docs/rails.md` — ADR 001: one spend policy, two rails (x402 + direct address transfers).
 
 ## [0.1.0] - 2026-12-09

@@ -241,6 +241,10 @@ the sandbox follow the same status flow, which makes it the right place to exerc
 
 ## Design notes
 
+The long-form ones live in [`docs/x402.md`](docs/x402.md) (funding and spending an agent's x402
+payments, and why a swap per request cannot work) and [`docs/rails.md`](docs/rails.md) (the two
+rails and the policy they share).
+
 - **Forgiving parsing.** Amounts arrive as numbers or numeric strings depending on the
   endpoint; `"null"` shows up as a string. The crate accepts both. Unknown fields land in
   `.extra`, so a new API field cannot break a build.

@@ -1,6 +1,6 @@
 # ADR 001 — Two payment rails, one spend policy
 
-Status: accepted, 2026-12-09. Supersedes nothing. Companion to `docs/x402-funding-design.md`.
+Status: accepted, 2026-12-09. Supersedes nothing. Companion to `docs/x402.md`.
 
 ## Context
 
@@ -30,7 +30,7 @@ amount, the urgency, or a model's preference.**
 | Needs RPC | only to reconcile an indeterminate settle | yes — nonce, fees, broadcast, receipt |
 | Budget | per-request cap, daily cap | per-tx cap, daily cap, first-time-address cap |
 | Validation of the counterparty | `payTo` ∈ allowlist, `network`/`asset` pinned | EIP-55 checksum + allowlist + optional human approval |
-| Funding | pre-positioned USDC float (`R = $540` at $0.05/req) | the same float, minus the ETH gas reserve |
+| Funding | a pre-positioned USDC float sized to the refill latency | the same float, minus the ETH gas reserve |
 
 Rail B is the one that makes "pay this address someone gave me" work at all; rail A is the one that
 makes the agent autonomous against machine counterparties. Neither substitutes for the other: x402

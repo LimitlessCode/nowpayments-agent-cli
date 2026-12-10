@@ -1,1 +1,12 @@
 /target
+
+# A ledger holds payee addresses, amounts, nonces and digests, and `nowpay x402 pay --ledger
+# ledger.jsonl` (the README's own example) drops one in the repo root. Never commit one.
+*.jsonl
+/ledger*
+
+# Local secrets and scratch, so a reflexive `git add -A` cannot publish them.
+.env
+.env.*
+*.pem
+*.key
