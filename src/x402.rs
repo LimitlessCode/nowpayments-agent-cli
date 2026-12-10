@@ -636,7 +636,11 @@ mod hex {
 mod tests {
     use super::*;
 
-    /// A fixed key, so signatures are reproducible in tests. Not funded, not used anywhere.
+    /// A fixed key, so signatures are reproducible in tests.
+    ///
+    /// This key is in a public repository and its address is
+    /// `0x32894F116d847a2F39733196bE4f8EC5Fc60EF4e`. **Never send anything to it.** It exists so the
+    /// digest and recovery tests are deterministic; treat it as known-compromised by definition.
     const TEST_KEY: &str = "4c0883a69102937d6231471b5dbb6204fe512961708279f2e3e8a5d4b8e3e6c9";
 
     fn signer() -> PrivateKeySigner {
