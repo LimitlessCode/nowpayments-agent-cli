@@ -5,6 +5,10 @@
 //! gas. The payer therefore needs no ETH, no RPC endpoint and no nonce from the chain — the nonce is
 //! 32 random bytes chosen here, and the signature is the whole payment.
 //!
+//! **This module is experimental**: see [`VERIFIED`]. Signing is proven against an independent
+//! implementation, but no facilitator has accepted a payload from this client yet, so nothing here
+//! should be treated as a working payment path.
+//!
 //! What that means for safety: a signature *is* a spend. Whoever holds the header can put it on
 //! chain until `validBefore`, so [`Payer::authorize`] writes the ledger row first, checks the policy
 //! before that, and never retries a request whose outcome is unknown.
@@ -54,6 +58,21 @@ pub const PAYMENT_SIGNATURE_HEADER: &str = "PAYMENT-SIGNATURE";
 pub const PAYMENT_RESPONSE_HEADER: &str = "PAYMENT-RESPONSE";
 /// The x402 version this module speaks.
 pub const X402_VERSION: u8 = 2;
+
+/// Whether a real facilitator has ever accepted and settled a payment from this client.
+///
+/// **Currently `false`, and it stays `false` until one payment goes end to end.** What is proven
+/// below that line: the EIP-712 digest (recomputed longhand in tests and cross-checked against
+/// ethers v6), signature recovery, challenge filtering, and the ledger. What is not: anyone else's
+/// parser accepting the payload. That distinction is not academic — `payload.signature` was
+/// serialised as a byte array against a schema that says hex string, and every test agreed with the
+/// bug because the tests were written from the same reading of the spec as the code.
+///
+/// To flip this to `true`, run one real payment (about a dollar of USDC on Base is enough) and record
+/// five things in `docs/x402.md`: the `402` decoded, the header accepted, `PAYMENT-RESPONSE.success`,
+/// the tx hash, and the ledger row reaching `settled`. Then replace the `false` and put the tx hash
+/// in this comment, because the next reader is going to want it.
+pub const VERIFIED: bool = false;
 
 /// What the seller wants, decoded from the `PAYMENT-REQUIRED` header.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

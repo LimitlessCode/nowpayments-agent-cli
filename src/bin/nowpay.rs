@@ -649,10 +649,18 @@ async fn x402_command(action: X402Action) -> Result<Value, Error> {
             let signer = nowpayments_agent_cli::x402::signer_from_env(&key_env)?;
             let mut ledger = ledger;
             let payer = Payer::new(&signer, &policy, KnownAsset::usdc_base());
+            if !nowpayments_agent_cli::x402::VERIFIED {
+                eprintln!(
+                    "warning: this x402 client has never settled a real payment, and a payload it \
+                     signs may be rejected by the seller's facilitator. Check the response before \
+                     assuming the payment happened; see docs/x402.md."
+                );
+            }
             let prepared = payer.authorize(&required, &mut ledger)?;
 
             Ok(json!({
                 "signed": true,
+                "verified": nowpayments_agent_cli::x402::VERIFIED,
                 "header_name": "PAYMENT-SIGNATURE",
                 "header_value": prepared.header,
                 "payer": prepared.authorization.from.to_string(),

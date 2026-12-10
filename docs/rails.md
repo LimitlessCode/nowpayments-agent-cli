@@ -76,7 +76,7 @@ Landed so far (`main` has the policy core; `feat/x402-eip3009` adds the ledger a
 | `Client::validate_payout_address`, `nowpay address validate` | done, tested against the live API |
 | `nowpay policy check` — dry-run a spend | done, tested |
 | `src/ledger.rs` — append-only ledger, unique `(rail, from, nonce)` | done, tested |
-| Rail A signing (EIP-3009 `transferWithAuthorization`) | done behind `--features x402`, digest cross-checked with ethers v6 |
+| Rail A signing (EIP-3009 `transferWithAuthorization`) | done behind `--features x402`; digest cross-checked with ethers v6. **Never accepted by a real facilitator yet** — see the status section of `docs/x402.md` |
 | `nowpay x402 inspect` / `x402 pay` (dry run, `--confirm`) | done; `PAYMENT-SIGNATURE` header emitted |
 | Reading `PAYMENT-RESPONSE` and reconciling settlement | **not yet** — the ledger can record `settled`/`failed`, nothing fills it in |
 | Rail B signing (ERC-20 `transfer`) + gas guard | **not yet** — needs an RPC client |

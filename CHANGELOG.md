@@ -6,6 +6,11 @@ All notable changes to `nowpayments-agent-cli` are recorded here. The format fol
 
 ## [Unreleased]
 
+> **The x402 payer below is experimental and must not be released as working.** Signing is verified
+> against an independent implementation; settlement is not verified at all, because no facilitator
+> has accepted a `PAYMENT-SIGNATURE` from this client yet. `x402::VERIFIED` is `false` and the CLI
+> warns on stderr whenever it signs. The gate that clears it is in `docs/x402.md`.
+
 ### Added
 
 - **`address::PayoutAddress`** — parses and classifies a payout destination before it is used as

@@ -207,6 +207,12 @@ nowpay x402 pay --url https://api.example.com/premium-data \
 
 ## x402 payments (rail A)
 
+> **Experimental.** The signing side is proven against an independent implementation; the settlement
+> side has never been exercised, because no facilitator has yet accepted a `PAYMENT-SIGNATURE` from
+> this client. Treat it as reviewable, not as working, and read
+> [`docs/x402.md`](docs/x402.md#status-the-payer-works-up-to-the-wire-and-no-further) before pointing
+> it at money. The binary warns you when it signs anything.
+
 `x402` is the rail where the payer signs and someone else pays the gas. The seller answers `402`
 with a base64 `PAYMENT-REQUIRED` challenge; this crate checks it against the spend policy, records
 the spend in an append-only ledger, signs an EIP-3009 `transferWithAuthorization`, and hands back
