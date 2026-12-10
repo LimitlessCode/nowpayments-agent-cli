@@ -196,13 +196,14 @@ nowpay policy check --policy examples/policy.example.json \
   --to 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 --amount 0.05 --rail x402
 # {"allow":true,"verdict":"allow","per_payment_cap_usd":"0.25",...}
 
+# x402 is experimental: no facilitator has accepted a payload from this client yet.
 # What is this 402 actually asking for, and can I pay it?
 nowpay x402 inspect --url https://api.example.com/premium-data --pretty
 
-# Pay it. Dry run first: prints the price and the verdict, signs nothing.
+# The dry run prints the price and the verdict, and signs nothing.
 nowpay x402 pay --url https://api.example.com/premium-data \
   --policy examples/policy.example.json --ledger ledger.jsonl
-# add --confirm to sign; the key is read from $X402_PRIVATE_KEY, never from an argument
+# --confirm signs; the key is read from $X402_PRIVATE_KEY, never from an argument
 ```
 
 ## x402 payments (rail A)
