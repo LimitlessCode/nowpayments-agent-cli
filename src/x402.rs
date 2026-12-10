@@ -535,12 +535,15 @@ impl<'a> Payer<'a> {
             }
         };
 
+        // `signature` is a hex string, not a byte array: the spec's payload schema is
+        // `"signature": "0x2d6a…"`, and a facilitator decoding it as a string rejects an array.
+        let signature_hex = hex::encode_prefixed(&signature.as_bytes());
         let payload = serde_json::json!({
             "x402Version": X402_VERSION,
             "resource": required.resource,
             "accepted": requirements,
             "payload": {
-                "signature": signature.as_bytes().as_slice(),
+                "signature": signature_hex,
                 "authorization": authorization.to_json(),
             }
         });
@@ -557,7 +560,7 @@ impl<'a> Payer<'a> {
         Ok(Prepared {
             header,
             authorization,
-            signature: hex::encode_prefixed(&signature.as_bytes()),
+            signature: signature_hex,
             amount,
             accepted: requirements,
         })
@@ -889,7 +892,28 @@ mod tests {
         assert_eq!(value["accepted"]["scheme"], "exact");
         assert_eq!(value["accepted"]["network"], "eip155:8453");
         assert_eq!(value["payload"]["authorization"]["value"], "50000");
-        assert!(value["payload"]["signature"].is_array());
+
+        // The shape a facilitator actually decodes, checked field by field against the spec:
+        // every top-level key present, `signature` a hex string, `nonce` a 32-byte hex string.
+        for key in ["x402Version", "resource", "accepted", "payload"] {
+            assert!(value.get(key).is_some(), "payload is missing {key}");
+        }
+        let signature = value["payload"]["signature"]
+            .as_str()
+            .expect("signature must be a hex string, not a byte array");
+        assert_eq!(signature, prepared.signature);
+        assert_eq!(signature.len(), 132);
+        assert!(signature.starts_with("0x"));
+        let nonce = value["payload"]["authorization"]["nonce"]
+            .as_str()
+            .expect("nonce must be a hex string");
+        assert_eq!(nonce.len(), 66);
+        for key in ["from", "to", "value", "validAfter", "validBefore", "nonce"] {
+            assert!(
+                value["payload"]["authorization"].get(key).is_some(),
+                "authorization is missing {key}"
+            );
+        }
         assert!(prepared.signature.starts_with("0x"));
         assert_eq!(prepared.signature.len(), 132, "65 bytes hex encoded");
 

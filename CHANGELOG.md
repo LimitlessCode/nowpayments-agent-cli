@@ -61,6 +61,14 @@ All notable changes to `nowpayments-agent-cli` are recorded here. The format fol
 
 ### Notes from signing this, not just reading the spec
 
+- **The payload had the wrong shape for a real facilitator**, and no test noticed because every
+  test was written from the same reading of the spec as the code. `payload.signature` was serialised
+  as a JSON array of 65 integers; the schema says `"signature": "0x2d6a…"`, a hex string, and a
+  facilitator that decodes it as a string rejects an array. The header test now asserts the shape
+  field by field — top-level keys, `signature` a 132-character hex string equal to the one returned,
+  `nonce` a 66-character hex string, all six authorization fields present — so the next reading
+  error has to argue with a test.
+
 - The EIP-712 digest was recomputed with a different implementation (ethers v6, `TypedDataEncoder`)
   from the same challenge and the same key: byte-identical digest, and `recoverAddress` returned the
   payer. Hand-rolling `keccak256(0x1901 ‖ domainSeparator ‖ structHash)` is exactly the kind of code
