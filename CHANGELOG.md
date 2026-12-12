@@ -6,6 +6,10 @@ All notable changes to `nowpayments-agent-cli` are recorded here. The format fol
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.2.0] - 2026-12-12
+
 > **The x402 payer below is experimental and must not be released as working.** Signing is verified
 > against an independent implementation; settlement is not verified at all, because no facilitator
 > has accepted a `PAYMENT-SIGNATURE` from this client yet. `x402::VERIFIED` is `false` and the CLI
@@ -57,14 +61,62 @@ All notable changes to `nowpayments-agent-cli` are recorded here. The format fol
   `--key-env`, never from an argument, and is never echoed in an error.
 - **`Error::Refused` / `Error::NeedsApproval`** — the two ways the policy says no, separated because
   they need different behaviour: a refusal is final, an approval request goes to a human.
+- **The `onchain-transfer` method** — the second way a seller can ask to be paid, and the one
+  `x402.website` uses because it runs no facilitator. `extra.assetTransferMethod` says which method an
+  offer wants; `x402::TransferMethod` parses it (absent means `eip3009`, the protocol default), and a
+  method this client cannot perform is refused with the method named instead of a bare "not payable".
+  `Payer::transfer_request` returns the exact ERC-20 `transfer` the seller asked for — calldata,
+  amount in base units, `value: 0x0`, `chain_id` — after running the same spend policy a signature
+  would, so an over-cap payment is refused before anyone spends gas on it. `Payer::authorize` refuses
+  an `onchain-transfer` offer rather than producing a signature nobody can use.
+- **`x402::payment_signature_for_transfer` / `nowpay x402 submit`** — the second half of that method:
+  present the hash of a transfer the payer broadcast. Needs no private key, because the chain is the
+  proof. The envelope is the seller's, not ours: `payload.txHash` (plus `payload.from` when known) and
+  the chosen terms echoed as `accepted`; it never carries `authorization` or `signature`, which
+  `x402.website` refuses outright.
+- **Two envelope dialects decoded, one offer list out** — `PaymentRequired::from_challenge` reads the
+  canonical `accepts` array, the single-object `accepted` mirror, and a `paymentRequired` wrapper
+  inside a 402 body. A bare serde `alias` was not enough: a server sending `accepts` **and** `accepted`
+  died with "duplicate field", which is the worst kind of incompatibility — the seller more
+  spec-compliant than the buyer. `accepts` wins and the mirror is de-duplicated.
+- **Multi-network payers** — `KnownAsset` grew `usdc_mainnet` beside `usdc_base`, `Payer::with_assets`
+  and `Payer::for_policy` hold a set rather than one asset, and the policy has a `networks` list. A
+  payer can now buy from a Base seller and a mainnet seller under one policy, and the selector prefers
+  **gasless before gas** when a seller offers both. `Payer::survey` reports every offer with the reason
+  it cannot be paid, so `x402 inspect` can say "this client knows no EIP-712 domain for that token"
+  instead of hiding the offer.
+- **`examples/policy.two-networks.example.json`** — a policy that pays both, to copy.
+- **`tests/x402_conformance.rs`** — the x402 v2 specification's own §5.1.1 and §5.2.2 documents as
+  fixtures, asserting the spec's required fields rather than our structs. The point is the bug class
+  above: our tests were written from the same reading of the spec as the code, so only somebody else's
+  document can catch a shared misreading.
 
 ### Changed
 
+- **`PaymentPayload.resource.url` now names the resource, not the payee.** The transfer proof used to
+  send the `payTo` address in that field; the spec makes `resource.url` Required and defines it as
+  "URL of the protected resource". `Offer` carries the seller's `ResourceInfo` block and the envelope
+  echoes it. Nothing failed in practice because `x402.website` ignores the block — a payload bug that
+  only a spec reader or a stricter seller would catch.
+- **Version 0.2.0**, up from 0.1.1: the x402 rail gained a second payment method and a second network,
+  which is a feature release, not a fix. `x402::VERIFIED` and `x402::ONCHAIN_TRANSFER_VERIFIED` are
+  still `false` and the release gate in `docs/x402.md` still applies — the version moves, the bar does
+  not.
 - **`rust-version` is now 1.85**, up from 1.75, because the signer stack needs it. Nothing else
   changed for a default build: the feature is off, so a plain `cargo build` still links no signer
   and gains no new dependencies.
 
 ### Notes from signing this, not just reading the spec
+
+- **Pointed at the two live servers, the failure was not in the protocol but in assuming one seller
+  exists.** `x402.website` sends an `accepts` array and wants a broadcast transfer; our own
+  `agentpay` gateway sends a 402 body with a single `accepted` and wants a signature. The first
+  version of this decoder demanded a `PAYMENT-REQUIRED` header and one `accepted` object, so it could
+  read neither, and the failure looked like a *server* problem. Both are now read without asking the
+  caller which server it is talking to.
+- **A method is not a detail.** `onchain-transfer` puts the gas on the payer. A client that treats
+  every `exact` offer as signable will fail at the seller, or worse, sign for a token and chain the
+  seller never named. The asset registry is what makes "sign this" a decision with a reason attached.
 
 - **The payload had the wrong shape for a real facilitator**, and no test noticed because every
   test was written from the same reading of the spec as the code. `payload.signature` was serialised

@@ -5,6 +5,7 @@
 
 use std::io::Read;
 use std::path::PathBuf;
+use std::str::FromStr;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
@@ -13,9 +14,12 @@ use nowpayments_agent_cli::agent;
 #[cfg(feature = "x402")]
 use nowpayments_agent_cli::ledger::Ledger;
 use nowpayments_agent_cli::money::MicroUsd;
-use nowpayments_agent_cli::policy::{Rail, SpendPolicy};
+use nowpayments_agent_cli::policy::{Rail, SpendPolicy, Verdict};
 #[cfg(feature = "x402")]
-use nowpayments_agent_cli::x402::{KnownAsset, Payer, PaymentRequired};
+use nowpayments_agent_cli::x402::{
+    decode_base64_json, is_transaction_hash, Payer, PaymentRequired, TransferMethod,
+    PAYMENT_RESPONSE_HEADER,
+};
 use nowpayments_agent_cli::{
     Client, ClientBuilder, CreatePayment, Error, EstimateRequest, MinAmountRequest,
     ValidateAddressRequest, WaitOptions,
@@ -260,6 +264,31 @@ enum X402Action {
     Inspect {
         #[command(flatten)]
         source: ChallengeSource,
+    },
+
+    /// Present the hash of a transfer you broadcast, and collect the resource.
+    ///
+    /// The second half of `extra.assetTransferMethod: "onchain-transfer"`, which is how
+    /// x402.website sells: it runs no facilitator, so the buyer broadcasts and shows the hash.
+    Submit {
+        /// The paid resource URL.
+        #[arg(long)]
+        url: String,
+        /// The transaction hash that carried the payment (0x + 64 hex).
+        #[arg(long)]
+        tx_hash: String,
+        /// Spend policy file. The same caps apply to a hash you already broadcast.
+        #[arg(long)]
+        policy: PathBuf,
+        /// Append-only ledger file. Created if missing.
+        #[arg(long)]
+        ledger: PathBuf,
+        /// Payer address to report. Optional: the chain already knows who paid.
+        #[arg(long)]
+        from: Option<String>,
+        /// Print the response body (truncated) as well as the status and receipt.
+        #[arg(long)]
+        body: bool,
     },
 
     /// Sign a payment for a challenge. Dry run unless --confirm is given.
@@ -521,6 +550,38 @@ async fn run(cli: Cli) -> Result<Value, Error> {
 }
 
 /// Read a challenge from the header, a file, or a live 402 response.
+/// A policy wide enough to explain every offer, used by `inspect`.
+///
+/// `inspect` answers "what would this cost and can this client pay it", which is a question about the
+/// client's capabilities, not about a spend. Caps are deliberately huge and the payee list empty so
+/// that a policy refusal cannot be mistaken for an unsupported offer; `pay` still uses the real file.
+#[cfg(feature = "x402")]
+fn inspect_policy(required: &PaymentRequired) -> SpendPolicy {
+    let mut networks: Vec<String> = Vec::new();
+    for offer in &required.accepts {
+        if !networks.iter().any(|known| known == &offer.network) {
+            networks.push(offer.network.clone());
+        }
+    }
+    let network = networks
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "eip155:8453".to_string());
+    let document = json!({
+        "network": network,
+        "networks": networks,
+        "asset": "usdcbase",
+        "per_payment_cap": "1000000",
+        "per_address_daily_cap": "1000000",
+        "daily_cap": "1000000",
+        "new_address_cap": "1000000",
+        "allowed_payees": [],
+        "deny_unlisted": false,
+    });
+    SpendPolicy::from_json(&document.to_string())
+        .expect("the inspect policy is valid by construction")
+}
+
 #[cfg(feature = "x402")]
 async fn load_challenge(source: &ChallengeSource) -> Result<PaymentRequired, Error> {
     if let Some(header) = &source.header {
@@ -530,36 +591,18 @@ async fn load_challenge(source: &ChallengeSource) -> Result<PaymentRequired, Err
         let text = std::fs::read_to_string(path)
             .map_err(|error| Error::Invalid(format!("could not read {path:?}: {error}")))?;
         let trimmed = text.trim();
-        // A file may hold either the header value or the decoded JSON challenge.
+        // A file may hold the header value, a bare challenge, or a captured 402 body
+        // (`{"error":…,"paymentRequired":{…}}`). All three are what a developer actually saves
+        // from curl, so all three are read.
         return if trimmed.starts_with('{') {
-            PaymentRequired::from_json(trimmed)
+            PaymentRequired::from_challenge(None, Some(trimmed))
         } else {
             PaymentRequired::from_header(trimmed)
         };
     }
     if let Some(url) = &source.url {
-        let response = reqwest::Client::new()
-            .get(url)
-            .send()
-            .await
-            .map_err(|error| Error::Invalid(format!("could not reach {url}: {error}")))?;
-        let status = response.status();
-        if status.as_u16() != 402 {
-            return Err(Error::Invalid(format!(
-                "{url} answered {status}, not 402: there is no x402 challenge to pay"
-            )));
-        }
-        let header = response
-            .headers()
-            .get(PAYMENT_REQUIRED_HEADER.to_ascii_lowercase())
-            .and_then(|value| value.to_str().ok())
-            .ok_or_else(|| {
-                Error::Invalid(format!(
-                    "{url} answered 402 without a {PAYMENT_REQUIRED_HEADER} header"
-                ))
-            })?
-            .to_string();
-        return PaymentRequired::from_header(&header);
+        let response = fetch_402(url).await?;
+        return Ok(response.challenge);
     }
     Err(Error::Invalid(
         "give one of --header, --file or --url".to_string(),
@@ -569,45 +612,98 @@ async fn load_challenge(source: &ChallengeSource) -> Result<PaymentRequired, Err
 #[cfg(feature = "x402")]
 const PAYMENT_REQUIRED_HEADER: &str = "PAYMENT-REQUIRED";
 
+/// A 402, kept whole: the challenge, and the parts of the response a caller may want to show.
+#[cfg(feature = "x402")]
+struct Challenge402 {
+    challenge: PaymentRequired,
+}
+
+/// Fetch a URL and read its 402 the way a live server presents it.
+///
+/// Either source is enough — the `PAYMENT-REQUIRED` header (spec-canonical, what x402.website sends)
+/// or a JSON body carrying `paymentRequired` (what the agentpay gateway sends next to `error` and
+/// `message`). Being strict about the header alone locked this client out of its own gateway.
+#[cfg(feature = "x402")]
+async fn fetch_402(url: &str) -> Result<Challenge402, Error> {
+    let response = reqwest::Client::new()
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| Error::Invalid(format!("could not reach {url}: {error}")))?;
+    let status = response.status().as_u16();
+    if status != 402 {
+        return Err(Error::Invalid(format!(
+            "{url} answered {status}, not 402: there is no x402 challenge to pay"
+        )));
+    }
+    let header = response
+        .headers()
+        .get(PAYMENT_REQUIRED_HEADER.to_ascii_lowercase())
+        // The v1-era spelling some gateways still send; same value, different case.
+        .or_else(|| response.headers().get("payments-required"))
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    let body = response.text().await.ok();
+    let challenge = PaymentRequired::from_challenge(header.as_deref(), body.as_deref())?;
+    Ok(Challenge402 { challenge })
+}
+
 #[cfg(feature = "x402")]
 async fn x402_command(action: X402Action) -> Result<Value, Error> {
     match action {
         X402Action::Inspect { source } => {
             let required = load_challenge(&source).await?;
-            let offers: Vec<Value> = required
-                .accepts
-                .iter()
-                .map(|requirements| {
-                    let amount = KnownAsset::usdc_base()
-                        .amount_to_usd(&requirements.amount)
-                        .map(|usd| usd.to_string())
-                        .unwrap_or_else(|_| "not a 6-decimal USDC amount".to_string());
-                    let payable = KnownAsset::usdc_base()
-                        .accepts(requirements)
-                        .map(|_| true)
-                        .unwrap_or(false);
+            // A throwaway key: `inspect` never signs, but `Payer` needs an address to speak for.
+            let viewer = nowpayments_agent_cli::x402::signer_from_hex(
+                "0000000000000000000000000000000000000000000000000000000000000001",
+            )?;
+            let permissive = inspect_policy(&required);
+            let policy_less = Payer::for_policy(&viewer, &permissive);
+            let offers: Vec<Value> = policy_less
+                .survey(&required)
+                .into_iter()
+                .map(|surveyed| {
+                    let requirements = surveyed.requirements.clone();
+                    let reason = surveyed.refusal.clone();
+                    let asset = nowpayments_agent_cli::x402::KnownAsset::find(
+                        &requirements.network,
+                        &requirements.asset,
+                    );
                     json!({
                         "scheme": requirements.scheme,
                         "network": requirements.network,
                         "amount_base_units": requirements.amount,
-                        "amount_usd": amount,
+                        "amount_usd": asset
+                            .and_then(|asset| asset.amount_to_usd(&requirements.amount).ok())
+                            .map(|usd| usd.to_string()),
                         "asset": requirements.asset,
+                        "asset_ticker": asset.map(|asset| asset.ticker),
                         "pay_to": requirements.pay_to,
                         "max_timeout_seconds": requirements.max_timeout_seconds,
                         "transfer_method": requirements.extra.method(),
+                        "gasless": !requirements.extra.transfer_method().payee_needs_eth(),
                         "domain_name": requirements.extra.name,
                         "domain_version": requirements.extra.version,
-                        "payable_by_this_client": payable,
+                        "proof": requirements.extra.proof,
+                        "payable_by_this_client": reason.is_none(),
+                        "chosen": surveyed.chosen,
+                        "refusal": reason,
                     })
                 })
                 .collect();
-
+            let chosen = policy_less.select_offer(&required);
             Ok(json!({
                 "x402_version": required.x402_version,
                 "error": required.error,
                 "resource": required.resource,
                 "offers": offers,
-                "note": "PAYMENT-SIGNATURE is a spend once signed: the seller's facilitator can put it on chain until validBefore.",
+                "chosen": chosen.as_ref().map(|offer| json!({
+                    "network": offer.requirements.network,
+                    "asset": offer.asset.ticker,
+                    "transfer_method": offer.method.as_str(),
+                    "amount_usd": offer.asset.amount_to_usd(&offer.requirements.amount).map(|usd| usd.to_string()).ok(),
+                })),
+                "note": "Pick the offer with payable_by_this_client: true. eip3009 is gasless (nowpay x402 pay); onchain-transfer needs your own broadcast (nowpay x402 pay, then submit).",
             }))
         }
 
@@ -620,35 +716,88 @@ async fn x402_command(action: X402Action) -> Result<Value, Error> {
         } => {
             let required = load_challenge(&source).await?;
             let policy = SpendPolicy::load(&policy)?;
-            let ledger = Ledger::open(&ledger)?;
+            let mut ledger = Ledger::open(&ledger)?;
 
             if !confirm {
                 // Dry run: same checks, same numbers, no key read and no signature.
-                let key_placeholder = nowpayments_agent_cli::x402::signer_from_hex(
+                let placeholder = nowpayments_agent_cli::x402::signer_from_hex(
                     "0000000000000000000000000000000000000000000000000000000000000001",
                 )?;
-                let payer = Payer::new(&key_placeholder, &policy, KnownAsset::usdc_base());
-                let (requirements, amount, verdict) = payer.check(&required, &ledger)?;
-                return Ok(json!({
+                let payer = Payer::for_policy(&placeholder, &policy);
+                let (offer, amount, verdict) = payer.plan(&required, &ledger)?;
+                let gasless = offer.method == TransferMethod::Eip3009;
+                let mut value = json!({
                     "dry_run": true,
                     "resource": required.resource.url,
-                    "pay_to": requirements.pay_to,
+                    "pay_to": offer.requirements.pay_to,
                     "amount_usd": amount.to_string(),
-                    "network": requirements.network,
-                    "valid_seconds": requirements.max_timeout_seconds,
+                    "network": offer.requirements.network,
+                    "asset": offer.asset.ticker,
+                    "transfer_method": offer.method.as_str(),
+                    "valid_seconds": offer.requirements.max_timeout_seconds,
                     "verdict": verdict.as_str(),
-                    "would_sign": verdict.is_allow(),
-                    "next": if verdict.is_allow() {
+                    "would_sign": gasless && verdict.is_allow(),
+                    "would_prepare_transfer": !gasless && verdict.is_allow(),
+                    "next": if !verdict.is_allow() {
+                        "a human must approve this spend"
+                    } else if gasless {
                         "pass --confirm to sign"
                     } else {
-                        "a human must approve this spend"
+                        "pass --confirm to get the transaction to broadcast, then run x402 submit"
                     },
-                }));
+                });
+                if !gasless {
+                    let (request, _, _) = payer.transfer_request(&required, &ledger)?;
+                    value["transaction"] = request.to_json();
+                }
+                return Ok(value);
             }
 
             let signer = nowpayments_agent_cli::x402::signer_from_env(&key_env)?;
-            let mut ledger = ledger;
-            let payer = Payer::new(&signer, &policy, KnownAsset::usdc_base());
+            let payer = Payer::for_policy(&signer, &policy);
+            let (offer, amount, verdict) = payer.plan(&required, &ledger)?;
+            if !verdict.is_allow() {
+                return Err(match verdict {
+                    Verdict::NeedsApproval { reason } => Error::NeedsApproval(reason),
+                    Verdict::Deny { reason } => Error::Refused(reason),
+                    Verdict::Allow => Error::Invalid("verdict changed between reads".to_string()),
+                });
+            }
+
+            if offer.method == TransferMethod::OnchainTransfer {
+                // The seller wants a broadcast transfer. Say exactly what to send and stop: this
+                // client holds no RPC endpoint and no gas, and pretending otherwise would produce a
+                // payment nobody can settle.
+                let (request, _, _) = payer.transfer_request(&required, &ledger)?;
+                let now = nowpayments_agent_cli::ledger::now();
+                ledger.append(nowpayments_agent_cli::ledger::Entry {
+                    rail: Rail::X402,
+                    network: request.network.clone(),
+                    asset: request.ticker.to_string(),
+                    from: signer.address().to_string(),
+                    to: request.pay_to.to_string(),
+                    nonce: format!("prepare-{now}"),
+                    amount,
+                    at: now,
+                    state: nowpayments_agent_cli::ledger::EntryState::Pending,
+                    detail: Some(format!(
+                        "prepared transfer, {} needs broadcast",
+                        request.data
+                    )),
+                })?;
+                return Ok(json!({
+                    "signed": false,
+                    "action_required": true,
+                    "verified": nowpayments_agent_cli::x402::ONCHAIN_TRANSFER_VERIFIED,
+                    "reason": "this seller settles onchain-transfer: the buyer broadcasts the transfer and presents the hash",
+                    "transaction": request.to_json(),
+                    "resource": required.resource.url,
+                    "amount_usd": amount.to_string(),
+                    "ledger": ledger.path().display().to_string(),
+                    "next": "broadcast that ERC-20 transfer with your wallet, then run: nowpay x402 submit --url <resource> --tx-hash <hash> --policy <policy> --ledger <ledger>",
+                }));
+            }
+
             if !nowpayments_agent_cli::x402::VERIFIED {
                 eprintln!(
                     "warning: this x402 client has never settled a real payment, and a payload it \
@@ -661,6 +810,7 @@ async fn x402_command(action: X402Action) -> Result<Value, Error> {
             Ok(json!({
                 "signed": true,
                 "verified": nowpayments_agent_cli::x402::VERIFIED,
+                "transfer_method": TransferMethod::Eip3009.as_str(),
                 "header_name": "PAYMENT-SIGNATURE",
                 "header_value": prepared.header,
                 "payer": prepared.authorization.from.to_string(),
@@ -672,6 +822,127 @@ async fn x402_command(action: X402Action) -> Result<Value, Error> {
                 "ledger": ledger.path().display().to_string(),
                 "next": "repeat the same request with this header added; the seller's facilitator broadcasts it and pays the gas.",
             }))
+        }
+
+        X402Action::Submit {
+            url,
+            tx_hash,
+            policy,
+            ledger,
+            from,
+            body,
+        } => {
+            if !is_transaction_hash(&tx_hash) {
+                return Err(Error::Invalid(format!(
+                    "{tx_hash:?} is not a transaction hash: expected 0x and 64 hex characters"
+                )));
+            }
+            let policy = SpendPolicy::load(&policy)?;
+            let mut ledger = Ledger::open(&ledger)?;
+            // No signer: the transfer is already on chain, so presenting it is not a spend this
+            // client authorises — it is a receipt it delivers. The policy still applies, because a
+            // hash can be for any amount and the caps are what say whether this one was expected.
+            let viewer = nowpayments_agent_cli::x402::signer_from_hex(
+                "0000000000000000000000000000000000000000000000000000000000000001",
+            )?;
+            let payer = Payer::for_policy(&viewer, &policy);
+
+            // Read the challenge again, so the terms we echo are the current ones and the policy is
+            // checked against them rather than against what the caller remembers.
+            let first = fetch_402(&url).await?;
+            let (offer, amount, verdict) = payer.plan(&first.challenge, &ledger)?;
+            if offer.method != TransferMethod::OnchainTransfer {
+                return Err(Error::Invalid(format!(
+                    "{url} offers {:?}, which needs a signature, not a transfer hash: use `x402 pay --confirm`",
+                    offer.method.as_str()
+                )));
+            }
+            if !verdict.is_allow() {
+                return Err(match verdict {
+                    Verdict::NeedsApproval { reason } => Error::NeedsApproval(reason),
+                    Verdict::Deny { reason } => Error::Refused(reason),
+                    Verdict::Allow => Error::Invalid("verdict changed between reads".to_string()),
+                });
+            }
+            let payer_address = match from.as_deref() {
+                Some(text) => Some(
+                    alloy_primitives::Address::from_str(text)
+                        .map_err(|_| Error::Invalid(format!("{text:?} is not an EVM address")))?,
+                ),
+                None => None,
+            };
+            let header = nowpayments_agent_cli::x402::payment_signature_for_transfer(
+                &offer,
+                &tx_hash,
+                payer_address,
+            )?;
+
+            let now = nowpayments_agent_cli::ledger::now();
+            let from_text = payer_address
+                .map(|address| address.to_string())
+                .unwrap_or_default();
+            ledger.append(nowpayments_agent_cli::ledger::Entry {
+                rail: Rail::X402,
+                network: offer.requirements.network.clone(),
+                asset: offer.asset.ticker.to_string(),
+                from: from_text.clone(),
+                to: offer.requirements.pay_to.clone(),
+                nonce: tx_hash.to_lowercase(),
+                amount,
+                at: now,
+                state: nowpayments_agent_cli::ledger::EntryState::Signed,
+                detail: Some(format!("broadcast {}", tx_hash.to_lowercase())),
+            })?;
+
+            let response = reqwest::Client::new()
+                .get(&url)
+                .header("PAYMENT-SIGNATURE", &header)
+                .send()
+                .await
+                .map_err(|error| Error::Invalid(format!("could not reach {url}: {error}")))?;
+            let status = response.status().as_u16();
+            let receipt = response
+                .headers()
+                .get(PAYMENT_RESPONSE_HEADER.to_ascii_lowercase())
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| decode_base64_json(value).ok());
+            let text = response.text().await.unwrap_or_default();
+            let paid = status == 200;
+            ledger.resolve(
+                Rail::X402,
+                &from_text,
+                &tx_hash.to_lowercase(),
+                if paid {
+                    nowpayments_agent_cli::ledger::EntryState::Settled
+                } else {
+                    nowpayments_agent_cli::ledger::EntryState::Failed
+                },
+                Some(format!("HTTP {status}")),
+            )?;
+
+            let mut value = json!({
+                "submitted": true,
+                "status": status,
+                "paid": paid,
+                "tx_hash": tx_hash.to_lowercase(),
+                "network": offer.requirements.network,
+                "amount_usd": amount.to_string(),
+                "pay_to": offer.requirements.pay_to,
+                "receipt": receipt,
+                "ledger": ledger.path().display().to_string(),
+                "verified": nowpayments_agent_cli::x402::ONCHAIN_TRANSFER_VERIFIED,
+                "next": if paid {
+                    "the resource is delivered; the ledger row is Settled"
+                } else {
+                    "the seller refused the hash: read the receipt/body, do not resend the same hash"
+                },
+            });
+            if body {
+                let mut preview = text;
+                preview.truncate(2000);
+                value["body"] = Value::String(preview);
+            }
+            Ok(value)
         }
     }
 }

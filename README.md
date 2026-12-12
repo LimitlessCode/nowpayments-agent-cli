@@ -197,14 +197,29 @@ nowpay policy check --policy examples/policy.example.json \
 # {"allow":true,"verdict":"allow","per_payment_cap_usd":"0.25",...}
 
 # x402 is experimental: no facilitator has accepted a payload from this client yet.
-# What is this 402 actually asking for, and can I pay it?
-nowpay x402 inspect --url https://api.example.com/premium-data --pretty
+# What is this 402 asking for, which offer can this client pay, and what would it cost?
+nowpay x402 inspect --url https://x402.website/api --pretty
 
-# The dry run prints the price and the verdict, and signs nothing.
-nowpay x402 pay --url https://api.example.com/premium-data \
-  --policy examples/policy.example.json --ledger ledger.jsonl
-# --confirm signs; the key is read from $X402_PRIVATE_KEY, never from an argument
+# Gasless offer (extra.assetTransferMethod: "eip3009"): the dry run checks the policy first.
+nowpay x402 pay --url https://pay.example.com/x402/lnk_123 \
+  --policy examples/policy.two-networks.example.json --ledger ledger.jsonl
+# --confirm signs; the key is read from $X402_PRIVATE_KEY, never from an argument.
+
+# Broadcast offer (extra.assetTransferMethod: "onchain-transfer", what x402.website sells):
+# --confirm prints the exact ERC-20 transfer to send and stops, because this client holds no gas.
+nowpay x402 pay --url https://x402.website/api --confirm \
+  --policy examples/policy.two-networks.example.json --ledger ledger.jsonl
+# {"signed":false,"action_required":true,"transaction":{"chain_id":8453,"to":"0x8335…2913",
+#  "data":"0xa9059cbb…c350","value":"0x0"},"next":"broadcast it, then run x402 submit …"}
+
+# After broadcasting it with your own wallet, present the hash. Needs no key: the chain is the proof.
+nowpay x402 submit --url https://x402.website/api --tx-hash 0xabc…def \
+  --policy examples/policy.two-networks.example.json --ledger ledger.jsonl
+# {"submitted":true,"status":200,"paid":true,"receipt":{…},"ledger":"…"}
 ```
+
+Exit codes: `0` ok (**including** `action_required: true`, which means "a transaction is yours to
+broadcast"), `1` API/network error, `2` bad invocation, `124` wait timeout.
 
 ## x402 payments (rail A)
 
@@ -214,10 +229,31 @@ nowpay x402 pay --url https://api.example.com/premium-data \
 > [`docs/x402.md`](docs/x402.md#status-the-payer-works-up-to-the-wire-and-no-further) before pointing
 > it at money. The binary warns you when it signs anything.
 
-`x402` is the rail where the payer signs and someone else pays the gas. The seller answers `402`
-with a base64 `PAYMENT-REQUIRED` challenge; this crate checks it against the spend policy, records
-the spend in an append-only ledger, signs an EIP-3009 `transferWithAuthorization`, and hands back
-the base64 `PAYMENT-SIGNATURE` header. The seller's facilitator broadcasts it.
+`x402` sellers answer `402` with an offer, and there are **two ways to satisfy one**. Both are
+`scheme: "exact"`; `extra.assetTransferMethod` says which:
+
+| Method | Who broadcasts | Who pays gas | What this client does | Seen at |
+| --- | --- | --- | --- | --- |
+| `eip3009` | the seller's facilitator | the seller | signs a `transferWithAuthorization`, returns `PAYMENT-SIGNATURE` | `pay.artificia.cc` (agentpay) |
+| `onchain-transfer` | **you** | **you** | prints the exact ERC-20 transfer, then submits the hash once you broadcast it | `x402.website` |
+
+Both envelopes are read too, because the deployed servers disagree and a client should not care:
+the canonical `accepts` array, the single `accepted` object, and a `paymentRequired` wrapper inside a
+JSON body are all decoded by `PaymentRequired::from_challenge(header, body)`. A server that sends
+`accepts` *and* `accepted` (ours does, as a one-release alias) is read once, not twice.
+
+Selection is deliberate: the policy's networks first, then **gasless before gas** — a payer with no
+ETH cannot broadcast — then the seller's own ordering, then the cheapest. Two networks are known out
+of the box (USDC on Base `eip155:8453` and USDC on mainnet `eip155:1`, each with its own EIP-712
+domain), and a policy may allow both:
+
+```json
+{ "network": "eip155:8453", "networks": ["eip155:8453", "eip155:1"], "asset": "usdcbase",
+  "per_payment_cap": "5.00", "daily_cap": "100.00", "…": "…" }
+```
+
+The prepared transfer is checkable without a chain: `0xa9059cbb` + padded payee + padded amount, and
+`needs_gas: true` because the payer, not the seller, has to broadcast it.
 
 Everything here is behind the `x402` feature, so a plain build links no signer:
 

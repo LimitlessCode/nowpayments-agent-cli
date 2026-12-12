@@ -102,8 +102,16 @@ impl Verdict {
 /// once, at the edge, from the asset's own decimals.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpendPolicy {
-    /// CAIP-2 network this policy applies to, e.g. `eip155:8453`. One policy, one network.
+    /// CAIP-2 network this policy applies to, e.g. `eip155:8453`.
+    ///
+    /// The primary network: every policy must name one. `networks` adds the others.
     pub network: String,
+    /// Every CAIP-2 network this policy may pay on, primary first.
+    ///
+    /// One network per policy was too strict once the client talked to two sellers that settle on two
+    /// chains (`x402.website` on Base, the `agentpay` gateway on mainnet). Caps stay global, so a
+    /// policy spread over two chains still cannot exceed `daily_cap` in total.
+    pub networks: Vec<String>,
     /// Ticker the agent pays in, e.g. `usdcbase`.
     pub asset: String,
     /// Largest single payment.
@@ -124,6 +132,9 @@ pub struct SpendPolicy {
 #[serde(deny_unknown_fields)]
 struct RawPolicy {
     network: String,
+    /// Additional networks. Optional, so existing policies keep loading unchanged.
+    #[serde(default)]
+    networks: Vec<String>,
     asset: String,
     per_payment_cap: String,
     per_address_daily_cap: String,
@@ -149,8 +160,16 @@ impl SpendPolicy {
     pub fn from_json(text: &str) -> Result<Self> {
         let raw: RawPolicy = serde_json::from_str(text)
             .map_err(|error| Error::Invalid(format!("policy is not valid: {error}")))?;
+        let mut networks: Vec<String> = Vec::with_capacity(raw.networks.len() + 1);
+        networks.push(raw.network.clone());
+        for network in raw.networks {
+            if !networks.iter().any(|known| known == &network) {
+                networks.push(network);
+            }
+        }
         let policy = Self {
             network: raw.network,
+            networks,
             asset: raw.asset,
             per_payment_cap: MicroUsd::parse(&raw.per_payment_cap)?,
             per_address_daily_cap: MicroUsd::parse(&raw.per_address_daily_cap)?,
@@ -180,6 +199,13 @@ impl SpendPolicy {
         }
         if self.asset.trim().is_empty() {
             return Err(Error::Invalid("policy asset is empty".to_string()));
+        }
+        for network in &self.networks {
+            if network.trim().is_empty() {
+                return Err(Error::Invalid(
+                    "policy networks contains an empty entry".to_string(),
+                ));
+            }
         }
         if self.per_payment_cap > self.daily_cap {
             return Err(Error::Invalid(format!(
@@ -232,6 +258,20 @@ impl SpendPolicy {
         } else {
             None
         }
+    }
+
+    /// Every network this policy may pay on, primary first.
+    pub fn networks(&self) -> Vec<String> {
+        if self.networks.is_empty() {
+            vec![self.network.clone()]
+        } else {
+            self.networks.clone()
+        }
+    }
+
+    /// Whether this policy permits payments on `network` (CAIP-2).
+    pub fn pays_network_id(&self, network: &str) -> bool {
+        self.networks().iter().any(|allowed| allowed == network)
     }
 
     /// Whether `address` is of the family this policy pays to.

@@ -1,6 +1,6 @@
 [package]
 name = "nowpayments-agent-cli"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.85"
 description = "Rust client and CLI for the NOWPayments crypto payment API, built for agent-driven payments"
