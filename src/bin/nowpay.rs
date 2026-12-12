@@ -5,6 +5,7 @@
 
 use std::io::Read;
 use std::path::PathBuf;
+#[cfg(feature = "x402")]
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -14,7 +15,9 @@ use nowpayments_agent_cli::agent;
 #[cfg(feature = "x402")]
 use nowpayments_agent_cli::ledger::Ledger;
 use nowpayments_agent_cli::money::MicroUsd;
-use nowpayments_agent_cli::policy::{Rail, SpendPolicy, Verdict};
+#[cfg(feature = "x402")]
+use nowpayments_agent_cli::policy::Verdict;
+use nowpayments_agent_cli::policy::{Rail, SpendPolicy};
 #[cfg(feature = "x402")]
 use nowpayments_agent_cli::x402::{
     decode_base64_json, is_transaction_hash, Payer, PaymentRequired, TransferMethod,
